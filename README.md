@@ -1,0 +1,76 @@
+# Executable legislation in Lean 4
+
+This package implements a typed drafting language and uses it to write provisions of the June 2, 2026 Delaware AI Companies proposal. A statutory definition has one body. The interpreter evaluates that body, the reader expands it, and other provisions can cite it by name. The original bill, with its printed line numbers, is included. [Bill text](sources/AI-Companies-draft.txt) · [Coverage and public authorities](COVERAGE.md)
+
+The [source guide](Law/README.md) locates the language, the two proposed chapters, their external authorities, and the reader.
+
+## Run the bill
+
+From this directory, with Lean’s `lake` on the path, run the following. The toolchain file pins Lean 4.19.0. The package uses the Lean distribution and its standard library.
+
+```sh
+lake build
+lake exe legis demo
+lake exe legis why 'adequately capitalized'
+lake exe legis meaning 'AI agent'
+lake exe legis section 81-405
+lake exe legis gaps
+lake exe legis sunset
+```
+
+The build checks the library, statutory examples, negative typing examples, and proofs. `list` prints the searchable drafting index. `meaning` expands a symbol or indexed phrase to its operands, statutory sources, evidence questions and open branches. `why` also displays the value and reference for each available receipt. Reader queries use a fictional case. Applications supply their own subjects and records through the library. [Example case](Law/Reader/Example.lean) · [Reader](Main.lean)
+
+In the example the founder holds the only interest immediately before a transfer. At its effective time the buyer becomes the member and owes the AIC loyalty under § 81-405. The seller’s old instrument still exists in the record. Querying that record at the later time establishes that the seller has ceased to be the member. Two theorems cover arbitrary books and query times within this model. Two successful current membership claims identify the same person, and an individual established as a member appears as a transferee in the history. [Register](Law/Delaware/Chapter81/MemberRelations/Membership.lean) · [Proofs](Law/Delaware/Proofs/Membership.lean)
+
+## Draft a definition and use it
+
+> § 81-102(14). “Individual” means a living human being.
+
+```lean
+def individual (h : Human) : Condition :=
+  under "§ 81-102(14)" define "individual" as
+    fact (.individualStatus h .living)
+```
+
+> § 81-102(18). “Member representative” means an individual designated by the member to take action by or on behalf of the member.
+
+```lean
+def representative (c : Company) (r : Register c) (m : Person) (h : Human) : Condition :=
+  under "§ 81-102(18)" define "member representative" as
+    individual h AND member c r m AND fact (.appointment c m h .designatedToActOnBehalf)
+```
+
+> § 81-405. The member owes the AIC fiduciary duties of loyalty and care.
+
+```lean
+def loyalty (c : Company) (r : Register c) (m : Person) : Norm :=
+  provision "§ 81-405" when
+    actInForce AND member c r m
+  yields .must forAct ⟨c, .person m, .person (.company c), .exerciseLoyalty⟩
+```
+
+These examples use the Delaware vocabulary after `import Law`, in its namespace with `open Legislation`. A drafter can add another definition or consequence in the same way. Membership is itself a term derived from formation, transfer and cessation. Passing an organization to `individual`, using an act from company A in a rule for company B, or offering a receipt for the expression `member c r m` fails elaboration. [Language](Law/Core/Language.lean) · [Delaware definitions](Law/Delaware/Chapter81/General/Definitions.lean) · [Member duties](Law/Delaware/Chapter81/MemberRelations/Conduct.lean)
+
+## Supply facts and decisions
+
+The drafting command `evidence_vocabulary` declares each primitive question’s subjects, answer sort, source, and competent issuer. A receipt fixes a single question and its answer, the evidence reference, valid interval, and recording time. The supplied ledger also scopes a record to an observer or makes it public. Two conflicting receipts at the same latest record time leave that question unresolved. A court decision indexed by one case, or a finding about one resident in a breach, cannot silently move to another. [Vocabulary](Law/Delaware/Vocabulary/Evidence.lean) · [Drafting command](Law/Core/Drafting.lean) · [Ledger](Law/Core/RecordBook.lean)
+
+An application imports `Law`, constructs dated `Entry Question Person` values at its evidence boundary, calls `Legislation.records`, and sends the resulting book and a `View` to `Term.eval` or `Rule.apply?`. The view supplies the observer, the time being assessed and the time through which the record is known. A successful application of a rule carries the force, the specific legal action, and a Lean proof that this rule’s condition evaluated to true for this book and view. The original rule carries its deadline, interval or amount where the translation specifies one. Inspect the condition directly to distinguish false from unknown. [Working receipt and rule examples](Checks.lean)
+
+Applications authenticate documents, bind external identities to the correct typed IDs, and decide which witness observations to admit. An external-law receipt must also identify the issuing body and its provision or order. Open-textured factual predicates such as ability to continue as a going concern can be stipulated. The capital formula, the effective status of the transfer, and the ensuing duty have no receipt constructors.
+
+## Time, powers and analysis
+
+The calendar example assumes enactment on March 1, 2027, implementation by notice on April 1, 2027, and registration on June 1, 2029. The same provisions calculate an October 1, 2029 sandbox end, March 1, 2030 statutory expiry, and June 1, 2031 test deadline. The finite-state checker explores early and late registration from the same implementation date. It returns the path to late registration as a counterexample to every test deadline necessarily preceding expiry. The dates are assumptions for this example. [Calendar](Law/Delaware/Calendar.lean) · [Finite-state checker](Law/Core/Temporal.lean) · [Checked dates](Checks.lean)
+
+The library includes scoped powers and revocation, proof of a power’s root, duty histories with certified discharge or reparation, rule priorities, source rank, and finite position analysis. The Delaware examples wire these facilities to ex-officio meeting designations, the signed-record duty, and the distribution restriction. The SMT exporter accepts a ground fragment over complete evidence assignments. For example, `lake exe legis smt committeeApproved` emits an SMT-LIB ballot constraint. `z3` is optional. [Powers and duties](Law/Core/Governance.lean) · [Institutional examples](Law/Delaware/Institutions.lean) · [Source rank](Law/Core/Sources.lean) · [Analysis](Law/Core/Analysis.lean)
+
+## Reading the results
+
+The bill’s literal prospective eligibility test encounters an undefined expression in § 8005(b)(2). The model separately recognizes documentary evidence of an actual committee decision and authorization, and applies § 81-201(d) to an effective qualifying certificate. This lets the historical register answer who acquired the interest while eligibility for a proposed approval remains unresolved. An open application, a missing receipt, and a decisive negative fact have different explanations in the trace.
+
+The implementation covers provisions in all 70 numbered sections of the proposed Chapters 80 and 81. Coverage varies by subsection. The coverage guide distinguishes executable rules, evidentiary assumptions and unfinished branches. Corrected title after an onward transfer, for example, remains open while the two statutory effective times for the correction itself are executable. [Coverage](COVERAGE.md) · [Open questions](Law/Delaware/OpenQuestions.lean)
+
+## Attributed statements and reliance
+
+Importing `Law` includes [typed assertions and reliance rules](Law/Library/Attribution.lean). A statement identifies its speaker, capacity, occasion and content. A reliance rule can assess the counterparty's evidence at the time of the act and the governing instrument from a later review record. Import [Law.Modules.AAF](Law/Modules/AAF.lean) for directory registration, holder-bound presentation verification, published status windows and identity escrow conditions.
