@@ -32,7 +32,7 @@ def statementOfPurpose (c : Company) (f : Formation c) : Condition :=
   under "§ 81-102(27)" define "statement of purpose" as
     let statement := f.text.statementOfPurpose
     .literal ([statement.nature, statement.purpose, statement.scope].all
-      (fun component => !component.trim.isEmpty)) AND
+      (fun component => !component.trimAscii.isEmpty)) AND
     fact (.filedText c f .reasonablyDetailedDescription)
 
 /- § 81-201(a)–(e)

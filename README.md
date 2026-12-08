@@ -6,7 +6,7 @@ The [source guide](Law/README.md) locates the language, the two proposed chapter
 
 ## Run the bill
 
-From this directory, with Lean’s `lake` on the path, run the following. The toolchain file pins Lean 4.19.0. The package uses the Lean distribution and its standard library.
+From this directory, with Lean’s `lake` on the path, run the following. The toolchain file pins Lean 4.36.0. The package uses the Lean distribution and its standard library.
 
 ```sh
 lake build

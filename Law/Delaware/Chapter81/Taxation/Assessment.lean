@@ -17,7 +17,7 @@ formation and annually on June 1 thereafter. -/
 def annualTaxUnpaid (c : Company) (f : Formation c) (year : Nat) : Condition :=
   under "§ 81-802(a),(b)" define "annual tax unpaid after June 1 in a year following formation" as
     .less (.civilYear (filingEffectiveTime c f.certificate)) (number year) AND
-    atLeast .clock (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 2).toDaysSinceUNIXEpoch.toInt.toNat)*1440)) AND
+    atLeast .clock (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 2).toEpochDay.toInt.toNat)*1440)) AND
     .less (fact (.taxLedger c year .annualTaxPaymentCredited)) annualTax
 
 /- § 81-802(g),(h)
@@ -45,6 +45,6 @@ formation and annually on June 1 thereafter. -/
 def payAnnualTax (c : Company) (f : Formation c) (year : Nat) : Norm :=
   { (provision "§ 81-802(a),(b)" when
     actInForce AND (formed c f AND .less (.civilYear (filingEffectiveTime c f.certificate)) (number year))
-  yields .must forAct ⟨c, .person (.company c), .state, .payAnnualTaxForState year⟩) with amount := some annualTax, schedule := .byTime (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 2).toDaysSinceUNIXEpoch.toInt.toNat)*1440-1)) }
+  yields .must forAct ⟨c, .person (.company c), .state, .payAnnualTaxForState year⟩) with amount := some annualTax, schedule := .byTime (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 2).toEpochDay.toInt.toNat)*1440-1)) }
 
 end Delaware

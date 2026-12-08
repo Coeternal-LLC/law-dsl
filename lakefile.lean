@@ -26,4 +26,3 @@ package Legislation where
 @[default_target] lean_lib Checks
 @[default_target] lean_exe legis where
   root := `Main
-  moreLinkArgs := if System.Platform.isOSX then #["-Wl,-no_data_const"] else #[]

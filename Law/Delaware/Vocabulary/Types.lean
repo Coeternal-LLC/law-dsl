@@ -124,7 +124,7 @@ record.
 § 81-405. Standard of conduct. The member owes the AIC fiduciary duties of loyalty and care. -/
 inductive Party
   | person (p : Person) | state | secretary | committee | administrator | chancery
-  | attorneyGeneral | consumerProtectionUnit | generalAssembly | public | hearingCourt (c : Company) (s : Suit c)
+  | attorneyGeneral | consumerProtectionUnit | generalAssembly | «public» | hearingCourt (c : Company) (s : Suit c)
   deriving Repr, DecidableEq
 
 /- § 81-404 “document any action the member takes in a signed record.”

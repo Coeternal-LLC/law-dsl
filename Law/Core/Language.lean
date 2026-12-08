@@ -44,14 +44,14 @@ instance (priority := low) {A} : CitationPolicy A := ⟨fun _ => false⟩
 structure ExternalSource where
   issuingBody : String
   provisionOrOrder : String
-  namedBody : issuingBody.trim.isEmpty = false
-  namedSource : provisionOrOrder.trim.isEmpty = false
+  namedBody : issuingBody.trimAscii.isEmpty = false
+  namedSource : provisionOrOrder.trimAscii.isEmpty = false
 
 /- § 81-103(a)(2) “under ... other law”. Validate externally supplied citations
    before attaching them to an application receipt. -/
 def ExternalSource.identify (body locator : String) : Option ExternalSource :=
-  if hb : body.trim.isEmpty = false then
-    if hl : locator.trim.isEmpty = false then some ⟨body, locator, hb, hl⟩ else none
+  if hb : body.trimAscii.isEmpty = false then
+    if hl : locator.trimAscii.isEmpty = false then some ⟨body, locator, hb, hl⟩ else none
   else none
 
 abbrev SourceBasis : Bool → Type
@@ -146,9 +146,9 @@ def same : (t : Ty) → t.Value → t.Value → Bool
    Signed dates before the Unix epoch are outside this draft's date domain.
    Standard-library month arithmetic clips to the last day of a shorter month. -/
 def calendarShift (minute months : Nat) : Nat :=
-  let day := Std.Time.PlainDate.ofDaysSinceUNIXEpoch (.ofInt (minute / 1440 : Nat))
+  let day := Std.Time.PlainDate.ofEpochDay (.ofInt (minute / 1440 : Nat))
   let shifted := day.addMonthsClip (.ofInt months)
-  shifted.toDaysSinceUNIXEpoch.toInt.toNat * 1440 + minute % 1440
+  shifted.toEpochDay.toInt.toNat * 1440 + minute % 1440
 
 /- § 8006(a)(2) “within 10 business days of the filing”. Count subsequent civil
    days with a positive opening-calendar entry. One missing day can change the
@@ -175,7 +175,7 @@ def eval (book : RecordBook Q O) (v : View O) : {t : Ty} → Term Q t → Option
     let start ← eval book v d
     nthScheduled (fun m => eval book {v with valid := ⟨m⟩} scheduled)
       ((start / 1440 + 1) * 1440) n fuel
-  | _, .civilYear d => return (Std.Time.PlainDate.ofDaysSinceUNIXEpoch (.ofInt ((← eval book v d) / 1440 : Nat))).year.toInt.toNat
+  | _, .civilYear d => return (Std.Time.PlainDate.ofEpochDay (.ofInt ((← eval book v d) / 1440 : Nat))).year.toInt.toNat
   | _, .dayStart d => return ((← eval book v d) / 1440) * 1440
   | _, .provided premise body => if eval book v premise == some true then eval book v body else none
   | _, .clock => some v.valid.minute
@@ -213,7 +213,7 @@ def walk {Context : Type} (leaf : Context → Q → String)
     (atDate : Context → Moment → Context) (atValue : Context → Term Q (.quantity .minutes) → Context)
     (knownView : Context → Context) (ctx : Context) (depth : Nat) : {t : Ty} → Term Q t → List String
   | t, e =>
-    let pad := String.mk (List.replicate (depth * 2) ' ')
+    let pad := String.ofList (List.replicate (depth * 2) ' ')
     let line := fun (msg : String) => [pad ++ msg]
     match e with
     | .threshold minimum electorate =>

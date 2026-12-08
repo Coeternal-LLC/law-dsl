@@ -110,7 +110,7 @@ def transferRecords := filed sale.instrument 90 ++ [
 /- Section 4 “Six months from the date of this Act’s enactment”; § 8007(a)(2) “within
    24 months”; Section 5 “expires 36 months after ... enactment”. These are hypothetical dates. -/
 def minuteOn (y : Int) (m : Std.Time.Month.Ordinal) (d : Std.Time.Day.Ordinal) : Nat :=
-  (Std.Time.PlainDate.ofYearMonthDayClip (.ofInt y) m d).toDaysSinceUNIXEpoch.toInt.toNat * 1440
+  (Std.Time.PlainDate.ofYearMonthDayClip (.ofInt y) m d).toEpochDay.toInt.toNat * 1440
 def dates := [
   witness (.legislativeDates .enactedAt) (minuteOn 2027 3 1) "Hypothetical enactment",
   witness (.legislativeDates .administratorPublicationAt) (minuteOn 2027 4 1) "Published implementation",

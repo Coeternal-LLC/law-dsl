@@ -14,7 +14,7 @@ def permittedName (name : String) : Condition :=
   under "§ 81-106" define "permitted name" as
     .literal (["Artificial Intelligence Company", "A.I.C.", "AIC"].any (fun word => (name.splitOn word).length > 1)) AND
     fact (.nameReview name .distinguishableFromDomesticForeignReservedAndSeriesNames) AND
-    .literal (!((name.toLower.split (fun ch => !ch.isAlphanum)).any (fun word => word == "bank" || word == "trust"))) AND
+    .literal (!((name.toLower.split (fun (ch : Char) => !ch.isAlphanum)).any (fun word => word == "bank".toSlice || word == "trust".toSlice))) AND
     NOT (fact (.nameReview name .prohibitedWordOrVariation))
 
 /- § 81-107

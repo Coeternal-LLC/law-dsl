@@ -92,7 +92,7 @@ private theorem changeSource {c} (b : Book) (v : Perspective) (state : Person â†
     | none => simp [Term.eval, e] at hp
     | some value =>
       cases value with
-      | false => exact Or.inl (by simpa [Term.eval, e] using hp)
+      | false => exact Or.inl (by simpa [Established, Term.eval, e] using hp)
       | true =>
         right
         simpa [Term.eval, e, recipients] using hp

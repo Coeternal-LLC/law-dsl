@@ -54,7 +54,7 @@ private structure InputRow where
   citation : String
   deriving Inhabited
 
-private def spelling (x : Syntax) : String := (x.reprint.getD (toString x)).trim
+private def spelling (x : Syntax) : String := (x.reprint.getD (toString x)).trimAscii.copy
 private def readInput (raw : TSyntax `evidenceRow) : CommandElabM InputRow := do
   let `(evidenceRow| | $n:ident $ps:evidenceParam* fields [$fs:ident,*] returns $r:term
       issuedBy $who:term citing $cite:str) := raw | throwErrorAt raw "expected an evidence declaration"
@@ -108,7 +108,7 @@ private def arguments (r : InputRow) := String.intercalate " " (r.args ++ ["fiel
     let branches := rows.map (fun r =>
       let expression := value r
       let names := ((expression.splitOn "\"").headD "").split (fun ch => !(ch.isAlphanum || ch == '_'))
-      let patterns := r.args.map (fun a => if names.contains a then a else "_")
+      let patterns := r.args.map (fun a => if names.any (fun word => word.copy == a) then a else "_")
       "  | ." ++ r.name ++ " " ++ String.intercalate " " patterns ++ " _ => " ++ expression)
     emitCommand ("set_option linter.unusedVariables false in\n" ++ header ++ "\n" ++ String.intercalate "\n" branches.toList)
   dispatch ("abbrev " ++ name ++ ".ty : " ++ name ++ " → Legislation.Ty") (·.result)

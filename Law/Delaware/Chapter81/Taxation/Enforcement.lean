@@ -8,7 +8,7 @@ open Legislation
 certificate of formation. -/
 def taxCancellation (c : Company) (f : Formation c) (year : Nat) : Norm :=
   provision "§ 81-803(a)" when
-    actInForce AND (formed c f AND annualTaxUnpaid c f year AND atLeast .clock (.shiftMonths (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 1).toDaysSinceUNIXEpoch.toInt.toNat)*1440)) 36))
+    actInForce AND (formed c f AND annualTaxUnpaid c f year AND atLeast .clock (.shiftMonths (number (((Std.Time.PlainDate.ofYearMonthDayClip (.ofInt year) 6 1).toEpochDay.toInt.toNat)*1440)) 36))
   yields .must forAct ⟨c, .secretary, .person (.company c), .cancelFormationCertificateForThreeUnpaidYears year⟩
 
 /- § 81-802(h)

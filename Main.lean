@@ -5,7 +5,7 @@ open Legislation Delaware Delaware.Example
 /- § 8001(1) “Adequately capitalized” means as defined under § 81-102 of this title.
    Resolve a drafting symbol or a statutory phrase, then inspect exactly the term that executes. -/
 private def lookup (phrase : String) : List IndexEntry :=
-  let word := phrase.trim.toLower
+  let word := phrase.trimAscii.copy.toLower
   let symbols := match word with
     | "aic" | "ai company" | "artificial intelligence company" => ["formed"]
     | "ai" => ["artificialIntelligence"]
@@ -57,7 +57,7 @@ private def demo : IO Unit := do
   showAnswer "§ 81-502 · buyer holds interest after transfer" (member acme transferred (.individual buyer))
   IO.println s!"§ 81-405 · buyer owes loyalty = {((loyalty acme transferred (.individual buyer)).apply? companyBook view).isSome}"
   let showDate := fun (label : String) (t : Amount .minutes) => do
-    let value := (t.eval calendarBook view).map (fun n => toString (Std.Time.PlainDate.ofDaysSinceUNIXEpoch (.ofInt (n/1440 : Nat))))
+    let value := (t.eval calendarBook view).map (fun n => toString (Std.Time.PlainDate.ofEpochDay (.ofInt (n/1440 : Nat))))
     IO.println (label ++ " = " ++ value.getD "unknown")
   IO.println "\nHypothetical enactment on 2027-03-01"
   showDate "Draft § 4 · implementation" implementation

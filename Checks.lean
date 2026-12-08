@@ -248,7 +248,7 @@ private def citedBook : Book := records <|
     evidence (.otherLaw "law applicable to the proposed activity") externalQuestion true
       "Fictional licensing record" (basis := basis)
 #guard (ExternalSource.identify "Example legislature" "   ").isNone
-#guard ((fact externalQuestion : Condition).eval citedBook view) == some true
+#guard Option.getD (α := Bool) ((fact externalQuestion : Condition).eval citedBook view) false
 #guard (((fact externalQuestion : Condition).explain citedBook view).splitOn "Example licensing act § 4").length == 2
 example : True := by
   fail_if_success let _ := evidence (.otherLaw "law applicable to the proposed activity") externalQuestion true "no legal source"
@@ -296,8 +296,8 @@ private def orgDates := [
 private def deal : Deal acme := ⟨9, act, ⟨3⟩⟩
 private def linkedSuit := records [
   witness (.transactionDispute acme deal ⟨1⟩ .arisesFromOrConnectedWithTransaction) true "Fictional complaint" ]
-#guard (fact (.transactionDispute acme {deal with activity := ⟨12⟩} ⟨1⟩ .arisesFromOrConnectedWithTransaction)).eval linkedSuit view == none
-#guard (fact (.transactionDispute acme deal ⟨2⟩ .arisesFromOrConnectedWithTransaction)).eval linkedSuit view == none
+#guard ((fact (.transactionDispute acme {deal with activity := ⟨12⟩} ⟨1⟩ .arisesFromOrConnectedWithTransaction)).eval linkedSuit view).isNone
+#guard ((fact (.transactionDispute acme deal ⟨2⟩ .arisesFromOrConnectedWithTransaction)).eval linkedSuit view).isNone
 
 /- § 81-903 “which can be given effect without the invalid provision”. -/
 #guard sever [⟨"a", []⟩, ⟨"b", ["a"]⟩, ⟨"c", ["b"]⟩, ⟨"d", []⟩] ["a"] == ["a", "b", "c"]
