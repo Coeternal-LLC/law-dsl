@@ -20,7 +20,7 @@ private def checkAtom (s : String) : MacroM Unit := do
 declare_syntax_cat legalScope
 syntax "using " ident "(" term,* ")" : legalScope
 
-syntax "composing " ident "(" term,* ")" " with " ident "(" term,* ")" : legalScope
+syntax "composing " ident " with " ident "(" term,* ")" : legalScope
 
 private def entry (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) : MacroM Lean.Term := do
   let some raw := scope | return mkIdentFrom src (Name.mkSimple s)
@@ -82,22 +82,22 @@ private def namedReading (src : Syntax) (book : Ident) (args : Array Lean.Term) 
 Direct objects start with “the”. A predicate without an object takes its subject alone. -/
 private def application (src : Syntax) (scope : TSyntax `legalScope)
     (subject predicate : String) : MacroM Lean.Term := do
-  let `(legalScope| composing $n:ident ($ns,*) with $v:ident ($vs,*)) := scope | Macro.throwError "expected a composed vocabulary"
-  let who ← namedReading src n ns.getElems (nounSpelling subject)
+  let `(legalScope| composing $n:ident with $v:ident ($args,*)) := scope | Macro.throwError "expected a composed vocabulary"
+  let who ← namedReading src n args.getElems (nounSpelling subject)
   match predicate.splitOn " the " with
-  | [verb] => `($(← namedReading src v vs.getElems verb) $who)
+  | [verb] => `($(← namedReading src v args.getElems verb) $who)
   | [verb, object] =>
-    let whom ← namedReading src n ns.getElems ("the " ++ object)
-    `($(← namedReading src v vs.getElems verb) $who $whom)
+    let whom ← namedReading src n args.getElems ("the " ++ object)
+    `($(← namedReading src v args.getElems verb) $who $whom)
   | _ => Macro.throwError "expected one direct object"
 
 private def isComposed (scope : TSyntax `legalScope) : Bool :=
   match scope with
-  | `(legalScope| composing $_:ident ($_:term,*) with $_:ident ($_:term,*)) => true
+  | `(legalScope| composing $_:ident with $_:ident ($_:term,*)) => true
   | _ => false
 
 private def predication (src : Syntax) (scope : TSyntax `legalScope) (s : String) : MacroM Lean.Term := do
-  let `(legalScope| composing $book:ident ($_,*) with $_:ident ($_,*)) := scope | Macro.throwError "expected a noun vocabulary"
+  let `(legalScope| composing $book:ident with $_:ident ($_,*)) := scope | Macro.throwError "expected a noun vocabulary"
   let ws := words s
   let mut subjects := #[]
   for i in [1:ws.length] do

@@ -64,7 +64,7 @@ Import `Law.Modules.LegalEnglish` to write operative sentences verbatim. A `phra
 | `A plus B`, `A minus B`, `A exceed B` | Addition, subtraction and strict comparison of quantities with compatible units |
 | `is`, `is included in`, `comprise` | Equality, membership and exhaustive enumeration in a proposition that the drafter can prove |
 
-For a transitive verb, use `composing Nouns(arguments) with Verbs(arguments)`. In “The trustee may pay the agent”, the parser resolves “the trustee” and “the agent” in the noun book and applies the verb book’s “pay” to those two values in order. The same nouns can occur in conditions such as “the trustee holds office”. Lean checks the parameter types. This construction accepts definite direct objects beginning with “the”.
+For a transitive verb, use `composing Nouns with Verbs(arguments)`. In “The trustee may pay the agent”, the parser resolves “the trustee” and “the agent” in the noun book and applies the verb book’s “pay” to those two values in order. Both books receive the same context arguments. The same nouns can occur in conditions such as “the trustee holds office”. Lean checks the parameter types. This construction accepts definite direct objects beginning with “the”.
 
 Use `using Book(arguments)` to restrict lookup to the selected phrasebook. Unknown phrases and mixed, ungrouped conjunctions and disjunctions fail to compile. Name a subcondition to express its grouping. The charter uses this form throughout its numbered clauses. [Grammar](Law/Modules/LegalEnglish.lean) · [Checked examples](Checks.lean) · [Charter reader](https://coeternal-llc.github.io/coeternal-charter/)
 
