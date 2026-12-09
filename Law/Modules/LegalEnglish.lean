@@ -112,6 +112,13 @@ macro_rules
   | `(legal_quantity $s:str $[$scope:legalScope]?) => quantity s scope s.getString none
 
 private def condition (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+  -- In a serial coordination the final connective governs every item.
+  let mut s := s
+  for op in ["and", "or"] do
+    let marker := ", " ++ op ++ " "
+    if s.contains marker then
+      let [first, last] := s.splitOn marker | Macro.throwError "expected a single final connective"
+      s := String.intercalate (" " ++ op ++ " ") (first.splitOn ", " ++ [last])
   let conjunction := (s.splitOn " and ").length > 1
   let disjunction := (s.splitOn " or ").length > 1
   if conjunction && disjunction then Macro.throwError "name the grouped subcondition first"
@@ -158,7 +165,7 @@ structure Evidenced (Q α : Type) [Signature Q] where
   evidence : Formula Q
 
 private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScope))
-    (ctx : Option Lean.Term) (limit : Bool) (record : Bool := false) : MacroM Lean.Term := do
+    (ctx : Option Lean.Term) (limit : Bool) (record : Bool := false) (status : Bool := false) : MacroM Lean.Term := do
     if let some book := scope then
       if isComposed book && ctx.isSome then Macro.throwError "pass context through the noun and verb books"
     let raw := s.getString
@@ -182,7 +189,16 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
       | [_] => `(Legislation.Term.literal true)
       | [_, g] => condition s scope g ctx
       | _ => Macro.throwError "expected at most one when-clause"
-    let main := pieces.head!
+    let mut main := pieces.head!
+    if status then
+      if let some subject := main.dropSuffix? " takes effect" then
+        main := subject.toString ++ " is recognized as effective"
+      else if let [subject, complement] := main.splitOn " is " then
+        main := subject ++ " is recognized as " ++ complement
+      else if let [subject, object] := main.splitOn " requires " then
+        main := subject ++ " is recognized as requiring " ++ object
+      else Macro.throwError "expected a statement of status"
+
     for (modal, force) in [(" must not ", ``Force.mustNot), (" must ", ``Force.must), (" shall not ", ``Force.mustNot), (" shall ", ``Force.must),
         (" may ", ``Force.may), (" has power to ", ``Force.empowered), (" has the power to ", ``Force.empowered),
         (" counts as ", ``Force.countsAs), (" is recognized as ", ``Force.countsAs)] do
@@ -208,6 +224,10 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
 syntax "legal_rule " str str (legalScope)? (" at " term)? : term
 macro_rules
   | `(legal_rule $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => parseProvision cite s scope ctx false
+
+syntax "legal_status " str str legalScope : term
+macro_rules
+  | `(legal_status $cite:str $s:str $scope:legalScope) => parseProvision cite s scope none false false true
 
 syntax "legal_recognition " str str legalScope : term
 macro_rules
