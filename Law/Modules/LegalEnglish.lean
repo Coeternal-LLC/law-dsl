@@ -51,7 +51,8 @@ macro_rules
   | `(legal_rule $cite:str $s:str $[at $ctx]?) => do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
-    let pieces := ((raw.dropEnd 1).toString).splitOn " when "
+    let body := (raw.dropEnd 1).toString
+    let pieces := body.splitOn (if body.contains " only when " then " only when " else " when ")
     let guard ← match pieces with
       | [_] => `(Legislation.Term.literal true)
       | [_, g] => condition s g ctx
@@ -77,6 +78,15 @@ macro_rules
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
+    if let [subject, items] := body.splitOn " comprise " then
+      checkAtom subject
+      let [initial, last] := items.splitOn " and " | Macro.throwError "expected a final and in the list"
+      let mut values := #[]
+      for item in initial.splitOn ", " ++ [last] do
+        checkAtom item
+        values := values.push (← applyContext (entry s item) ctx)
+      let predicate ← applyContext (entry s subject) ctx
+      return ← `(∀ x, $predicate x ↔ x ∈ [$[$values],*])
     for relation in [" is included in ", " is ", " are "] do
       if let [lhs, rhs] := body.splitOn relation then
         checkAtom lhs
