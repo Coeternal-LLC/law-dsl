@@ -118,8 +118,8 @@ private def condition (src : Syntax) (scope : Option (TSyntax `legalScope)) (s :
   let parts := s.splitOn (if conjunction then " and " else " or ")
   let mut terms := #[]
   for part in parts do
-    let negated := part.startsWith "it is false that "
-    let atom := if negated then (part.drop "it is false that ".length).toString else part
+    let negated := part.startsWith "it is false that " || part.contains " has not "
+    let atom := if part.startsWith "it is false that " then (part.drop "it is false that ".length).toString else part.replace " has not " " has "
     let t ← match scope with
       | some book => if isComposed book then predication src book atom else test src scope atom ctx
       | none => test src none atom ctx
@@ -163,7 +163,7 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
       if isComposed book && ctx.isSome then Macro.throwError "pass context through the noun and verb books"
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
-    let body := (raw.dropEnd 1).toString
+    let body := (raw.dropEnd 1).toString.replace " while " " when "
     unless (body.contains " only when ") == limit do
       Macro.throwError "only when expresses a limit on a grant; use legal_limit for that construction"
     let front := if body.startsWith "If " then some "If " else if body.startsWith "Once " then some "Once " else none
