@@ -378,3 +378,26 @@ example : (eligibility.restrict payment rfl rfl).condition = .both (.literal tru
 #check_failure (legal_rule "5.3" "The trustee may pay the fee only when the trustee holds office." using Payments(25) : Rule Question (String × Nat))
 #check_failure (legal_limit "5.3" "The trustee may pay the fee when the trustee holds office." using Payments(25) : LegalEnglish.Limit Question (String × Nat))
 end LegalEnglishChecks
+
+namespace LegalEnglishChecks
+open Legislation Delaware
+
+phrasebook Parties (person : String) where
+  | "the trustee" => person
+  | "the agent" => (11 : Nat)
+  | "the supplier" => (12 : Nat)
+
+phrasebook Transactions (amount : Nat) where
+  | "pay" => fun (payer : String) (payee : Nat) => (payer, payee, amount)
+  | "holds office" => fun (person : String) => (Term.literal (person == "Ada") : Formula Question)
+
+private def toAgent : Rule Question (String × Nat × Nat) :=
+  legal_rule "5.3" "The trustee may pay the agent when the trustee holds office." composing Parties("Ada") with Transactions(25)
+private def toSupplier : Rule Question (String × Nat × Nat) :=
+  legal_rule "5.3" "The trustee may pay the supplier." composing Parties("Ada") with Transactions(25)
+example : toAgent.consequence = ("Ada", 11, 25) := rfl
+example : toAgent.condition = .literal true := rfl
+example : toSupplier.consequence = ("Ada", 12, 25) := rfl
+#check_failure (legal_rule "5.3" "The agent may pay the trustee." composing Parties("Ada") with Transactions(25) : Rule Question (String × Nat × Nat))
+#check_failure (legal_rule "5.3" "The trustee may pay the stranger." composing Parties("Ada") with Transactions(25) : Rule Question (String × Nat × Nat))
+end LegalEnglishChecks

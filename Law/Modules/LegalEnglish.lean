@@ -20,6 +20,8 @@ private def checkAtom (s : String) : MacroM Unit := do
 declare_syntax_cat legalScope
 syntax "using " ident "(" term,* ")" : legalScope
 
+syntax "composing " ident "(" term,* ")" " with " ident "(" term,* ")" : legalScope
+
 private def entry (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) : MacroM Lean.Term := do
   let some raw := scope | return mkIdentFrom src (Name.mkSimple s)
   let `(legalScope| using $book:ident ($args,*)) := raw | Macro.throwError "expected a phrasebook"
@@ -66,6 +68,45 @@ private def test (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : Stri
   checkAtom s
   applyContext (← entry src scope s) ctx
 
+private def nounSpelling (s : String) :=
+  if s.startsWith "The " then "the " ++ (s.drop 4).toString else s
+
+private def namedReading (src : Syntax) (book : Ident) (args : Array Lean.Term) (key : String) :
+    MacroM Lean.Term := do
+  checkAtom key
+  let name := mkIdentFrom src (book.getId ++ Name.mkSimple key)
+  if args.isEmpty then return name
+  `($name $args*)
+
+/-- In a composed vocabulary, definite noun phrases are resolved independently.
+Direct objects start with “the”. A predicate without an object takes its subject alone. -/
+private def application (src : Syntax) (scope : TSyntax `legalScope)
+    (subject predicate : String) : MacroM Lean.Term := do
+  let `(legalScope| composing $n:ident ($ns,*) with $v:ident ($vs,*)) := scope | Macro.throwError "expected a composed vocabulary"
+  let who ← namedReading src n ns.getElems (nounSpelling subject)
+  match predicate.splitOn " the " with
+  | [verb] => `($(← namedReading src v vs.getElems verb) $who)
+  | [verb, object] =>
+    let whom ← namedReading src n ns.getElems ("the " ++ object)
+    `($(← namedReading src v vs.getElems verb) $who $whom)
+  | _ => Macro.throwError "expected one direct object"
+
+private def isComposed (scope : TSyntax `legalScope) : Bool :=
+  match scope with
+  | `(legalScope| composing $_:ident ($_:term,*) with $_:ident ($_:term,*)) => true
+  | _ => false
+
+private def predication (src : Syntax) (scope : TSyntax `legalScope) (s : String) : MacroM Lean.Term := do
+  let `(legalScope| composing $book:ident ($_,*) with $_:ident ($_,*)) := scope | Macro.throwError "expected a noun vocabulary"
+  let ws := words s
+  let mut subjects := #[]
+  for i in [1:ws.length] do
+    let phrase := nounSpelling (String.intercalate " " (ws.take i))
+    let names ← Macro.resolveGlobalName (book.getId ++ Name.mkSimple phrase)
+    if names.any (fun (_, fields) => fields.isEmpty) then subjects := subjects.push (phrase, i)
+  let #[(subject, size)] := subjects | Macro.throwError s!"expected one declared subject in: {s}"
+  application src scope subject (String.intercalate " " (ws.drop size))
+
 syntax "legal_quantity " str (legalScope)? : term
 macro_rules
   | `(legal_quantity $s:str $[$scope:legalScope]?) => quantity s scope s.getString none
@@ -79,7 +120,9 @@ private def condition (src : Syntax) (scope : Option (TSyntax `legalScope)) (s :
   for part in parts do
     let negated := part.startsWith "it is false that "
     let atom := if negated then (part.drop "it is false that ".length).toString else part
-    let t ← test src scope atom ctx
+    let t ← match scope with
+      | some book => if isComposed book then predication src book atom else test src scope atom ctx
+      | none => test src none atom ctx
     terms := terms.push (← if negated then `(Legislation.Term.neg $t) else pure t)
   let mut result := terms[0]!
   for t in terms.extract 1 terms.size do
@@ -104,6 +147,8 @@ def Limit.restrict {Q Act} [Signature Q] (limit : Limit Q Act) (grant : Rule Q A
 
 private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScope))
     (ctx : Option Lean.Term) (limit : Bool) : MacroM Lean.Term := do
+    if let some book := scope then
+      if isComposed book && ctx.isSome then Macro.throwError "pass context through the noun and verb books"
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
@@ -123,8 +168,12 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
         checkAtom verb
         -- A verb takes a typed subject. Vocabulary entries can restrict its
         -- domain, e.g. to the trustee or key holders alone.
-        let who ← applyContext (← entry s scope subject) ctx
-        let action ← applyContext (← `($(← entry s scope verb) $who)) ctx
+        let unary := do
+          let who ← applyContext (← entry s scope subject) ctx
+          applyContext (← `($(← entry s scope verb) $who)) ctx
+        let action ← match scope with
+          | some book => if isComposed book then application s book subject verb else unary
+          | none => unary
         if limit then return ← `(Limit.mk $cite $guard $(mkIdent force) $action)
         return ← `(Legislation.Rule.mk $cite $guard $(mkIdent force) $action .unspecified none)
     Macro.throwError "expected a single legal-English modal"
