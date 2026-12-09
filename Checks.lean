@@ -401,3 +401,22 @@ example : toSupplier.consequence = ("Ada", 12, 25) := rfl
 #check_failure (legal_rule "5.3" "The agent may pay the trustee." composing Parties with Transactions("Ada", 25) : Rule Question (String × Nat × Nat))
 #check_failure (legal_rule "5.3" "The trustee may pay the stranger." composing Parties with Transactions("Ada", 25) : Rule Question (String × Nat × Nat))
 end LegalEnglishChecks
+
+namespace LegalEnglishChecks
+open Legislation Delaware
+
+phrasebook Recognition where
+  | "a decision" => (⟨"motion A", .literal true⟩ : LegalEnglish.Evidenced Question String)
+  | "a written act" => fun (decision : String) => decision
+  | "the agreement has been executed" => (Term.literal true : Formula Question)
+  | "the office signs the record" => (Term.literal false : Formula Question)
+
+private def writing : Rule Question String :=
+  legal_recognition "2.2" "Once the agreement has been executed, a decision counts as a written act if the office signs the record." using Recognition()
+example : writing.force = .countsAs := rfl
+example : writing.condition = .both (.both (.literal true) (.literal false)) (.literal true) := rfl
+example : (legal_condition "first, second, or first" at ()) =
+    Term.either (Term.either (first ()) (second ())) (first ()) := rfl
+#check_failure (legal_condition "first and second, or first" at ())
+
+end LegalEnglishChecks

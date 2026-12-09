@@ -296,6 +296,7 @@ macro_rules
                           (" is the designated approver for ", "designated approver"),
                           (" is recorded for ", "recorded owner")] do
       if let [value, objects] := body.splitOn link then
+        if link == " is recorded for " && value != "No owner" then Macro.throwError "expected an ownership statement"
         checkAtom value
         let target ← applyContext (← entry s scope value) ctx
         let projection ← applyContext (← entry s scope field) ctx
