@@ -350,3 +350,26 @@ example : (legal_condition "it is false that second" at ()) = Term.neg (second (
 #check_failure (legal_condition "first or second and first" at ())
 #check_failure (legal_condition "first unless second" at ())
 end LegalEnglishChecks
+
+namespace LegalEnglishChecks
+open Legislation Delaware
+
+phrasebook Payments (amount : Nat) where
+  | "The trustee" => "trustee"
+  | "pay the fee" => fun (who : String) => (who, amount)
+  | "the instrument permits payment" => (Term.literal false : Formula Question)
+  | "the trustee holds office" => (Term.literal true : Formula Question)
+
+private def payment : Rule Question (String × Nat) :=
+  legal_rule "5.3" "The trustee may pay the fee only when the trustee holds office and the instrument permits payment." using Payments(25)
+
+example : payment.force = .may := rfl
+example : payment.condition = .both (.literal true) (.literal false) := rfl
+example : payment.consequence = ("trustee", 25) := rfl
+-- A local definition with the requested spelling cannot extend the selected phrasebook.
+#check_failure (let «the bank consents» := (Term.literal true : Formula Question)
+                legal_condition "the bank consents" using Payments(25))
+#check_failure (legal_rule "5.3" "The trustee might pay the fee." using Payments(25) : Rule Question (String × Nat))
+#check_failure (legal_rule "5.3" "The trustee may pay a dividend." using Payments(25) : Rule Question (String × Nat))
+#check_failure (legal_rule "5.3" "The trustee may pay the fee." using Payments("wrong type") : Rule Question (String × Nat))
+end LegalEnglishChecks

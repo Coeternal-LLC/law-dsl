@@ -17,37 +17,60 @@ private def checkAtom (s : String) : MacroM Unit := do
          "can", "means", "cannot", "plus", "minus", "exceed", "comprise"].contains w.toLower)) do
     Macro.throwError s!"unsupported or compound legal-English phrase: {s}"
 
-private def entry (src : Syntax) (s : String) := mkIdentFrom src (Name.mkSimple s)
+declare_syntax_cat legalScope
+syntax "using " ident "(" term,* ")" : legalScope
+
+private def entry (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) : MacroM Lean.Term := do
+  let some raw := scope | return mkIdentFrom src (Name.mkSimple s)
+  let `(legalScope| using $book:ident ($args,*)) := raw | Macro.throwError "expected a phrasebook"
+  let name := mkIdentFrom src (book.getId ++ Name.mkSimple s)
+  if args.getElems.isEmpty then return name
+  `($name $args*)
+
+declare_syntax_cat reading
+syntax "|" str " => " term : reading
+/-- Each reading is a typed declaration with a name in the book's namespace.
+The parameters bind the company, motion, time or other subject of the clause. -/
+syntax "phrasebook " ident bracketedBinder* " where " reading+ : command
+macro_rules
+  | `(phrasebook $book:ident $params:bracketedBinder* where $rows:reading*) => do
+    let mut decls := #[]
+    for row in rows do
+      let `(reading| | $phrase:str => $body:term) := row | Macro.throwError "expected a reading"
+      checkAtom phrase.getString
+      let name := mkIdentFrom phrase (book.getId ++ Name.mkSimple phrase.getString)
+      decls := decls.push (← `(set_option linter.unusedVariables false in def $name $params* := $body))
+    return Lean.mkNullNode decls
 
 private def applyContext (t : Lean.Term) (ctx : Option Lean.Term) : MacroM Lean.Term :=
   match ctx with
   | some x => `($t $x)
   | none => pure t
 
-private def quantity (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+private def quantity (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
   for (word, op) in [(" plus ", ``Term.plus), (" minus ", ``Term.minus)] do
     if let [lhs, rhs] := s.splitOn word then
       checkAtom lhs
       checkAtom rhs
-      let a ← applyContext (entry src lhs) ctx
-      let b ← applyContext (entry src rhs) ctx
+      let a ← applyContext (← entry src scope lhs) ctx
+      let b ← applyContext (← entry src scope rhs) ctx
       return ← `($(mkIdent op) $a $b)
   checkAtom s
-  applyContext (entry src s) ctx
+  applyContext (← entry src scope s) ctx
 
-private def test (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+private def test (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
   if let [lhs, rhs] := s.splitOn " exceed " then
-    let a ← quantity src lhs ctx
-    let b ← quantity src rhs ctx
+    let a ← quantity src scope lhs ctx
+    let b ← quantity src scope rhs ctx
     return ← `(Legislation.Term.less $b $a)
   checkAtom s
-  applyContext (entry src s) ctx
+  applyContext (← entry src scope s) ctx
 
-syntax "legal_quantity " str : term
+syntax "legal_quantity " str (legalScope)? : term
 macro_rules
-  | `(legal_quantity $s:str) => quantity s s.getString none
+  | `(legal_quantity $s:str $[$scope:legalScope]?) => quantity s scope s.getString none
 
-private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+private def condition (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
   let conjunction := (s.splitOn " and ").length > 1
   let disjunction := (s.splitOn " or ").length > 1
   if conjunction && disjunction then Macro.throwError "name the grouped subcondition first"
@@ -56,7 +79,7 @@ private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : Mac
   for part in parts do
     let negated := part.startsWith "it is false that "
     let atom := if negated then (part.drop "it is false that ".length).toString else part
-    let t ← test src atom ctx
+    let t ← test src scope atom ctx
     terms := terms.push (← if negated then `(Legislation.Term.neg $t) else pure t)
   let mut result := terms[0]!
   for t in terms.extract 1 terms.size do
@@ -64,20 +87,20 @@ private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : Mac
       else `(Legislation.Term.either $result $t)
   return result
 
-syntax "legal_condition " str (" at " term)? : term
+syntax "legal_condition " str (legalScope)? (" at " term)? : term
 macro_rules
-  | `(legal_condition $s:str $[at $ctx]?) => condition s s.getString ctx
+  | `(legal_condition $s:str $[$scope:legalScope]? $[at $ctx]?) => condition s scope s.getString ctx
 
-syntax "legal_rule " str str (" at " term)? : term
+syntax "legal_rule " str str (legalScope)? (" at " term)? : term
 macro_rules
-  | `(legal_rule $cite:str $s:str $[at $ctx]?) => do
+  | `(legal_rule $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
     let pieces := body.splitOn (if body.contains " only when " then " only when " else " when ")
     let guard ← match pieces with
       | [_] => `(Legislation.Term.literal true)
-      | [_, g] => condition s g ctx
+      | [_, g] => condition s scope g ctx
       | _ => Macro.throwError "expected at most one when-clause"
     let main := pieces.head!
     for (modal, force) in [(" shall not ", ``Force.mustNot), (" shall ", ``Force.must),
@@ -88,15 +111,15 @@ macro_rules
         checkAtom verb
         -- A verb takes a typed subject. Vocabulary entries can restrict its
         -- domain, e.g. to the trustee or key holders alone.
-        let who ← applyContext (entry s subject) ctx
-        let action ← applyContext (← `($(entry s verb) $who)) ctx
+        let who ← applyContext (← entry s scope subject) ctx
+        let action ← applyContext (← `($(← entry s scope verb) $who)) ctx
         return ← `(Legislation.Rule.mk $cite $guard $(mkIdent force) $action .unspecified none)
     Macro.throwError "expected a single legal-English modal"
 /-- A declarative clause defines a typed relationship. Both noun phrases
 must denote values of the same type; membership requires a matching list. -/
-syntax "legal_fact " str (" at " term)? : term
+syntax "legal_fact " str (legalScope)? (" at " term)? : term
 macro_rules
-  | `(legal_fact $s:str $[at $ctx]?) => do
+  | `(legal_fact $s:str $[$scope:legalScope]? $[at $ctx]?) => do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
@@ -106,14 +129,14 @@ macro_rules
       let mut values := #[]
       for item in initial.splitOn ", " ++ [last] do
         checkAtom item
-        values := values.push (← applyContext (entry s item) ctx)
-      let predicate ← applyContext (entry s subject) ctx
+        values := values.push (← applyContext (← entry s scope item) ctx)
+      let predicate ← applyContext (← entry s scope subject) ctx
       return ← `(∀ x, $predicate x ↔ x ∈ [$[$values],*])
     for relation in [" is included in ", " is ", " are "] do
       if let [lhs, rhs] := body.splitOn relation then
         checkAtom lhs
-        let a ← applyContext (entry s lhs) ctx
-        let b ← quantity s rhs ctx
+        let a ← applyContext (← entry s scope lhs) ctx
+        let b ← quantity s scope rhs ctx
         if relation == " is included in " then return ← `($a ∈ $b)
         return ← `($a = $b)
     Macro.throwError "expected a defined relation between noun phrases"
