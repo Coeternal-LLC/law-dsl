@@ -14,7 +14,7 @@ private def checkAtom (s : String) : MacroM Unit := do
   unless !s.isEmpty && (words s).all (fun w => !w.isEmpty &&
       w.toList.all (fun c => c.isAlphanum || c == '-' || c == '\'') &&
       !(["and", "or", "not", "if", "when", "unless", "only", "may", "shall", "must",
-         "can", "means", "cannot"].contains w.toLower)) do
+         "can", "means", "cannot", "plus", "minus", "exceed", "comprise"].contains w.toLower)) do
     Macro.throwError s!"unsupported or compound legal-English phrase: {s}"
 
 private def entry (src : Syntax) (s : String) := mkIdentFrom src (Name.mkSimple s)
@@ -23,6 +23,29 @@ private def applyContext (t : Lean.Term) (ctx : Option Lean.Term) : MacroM Lean.
   match ctx with
   | some x => `($t $x)
   | none => pure t
+
+private def quantity (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+  for (word, op) in [(" plus ", ``Term.plus), (" minus ", ``Term.minus)] do
+    if let [lhs, rhs] := s.splitOn word then
+      checkAtom lhs
+      checkAtom rhs
+      let a ← applyContext (entry src lhs) ctx
+      let b ← applyContext (entry src rhs) ctx
+      return ← `($(mkIdent op) $a $b)
+  checkAtom s
+  applyContext (entry src s) ctx
+
+private def test (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
+  if let [lhs, rhs] := s.splitOn " exceed " then
+    let a ← quantity src lhs ctx
+    let b ← quantity src rhs ctx
+    return ← `(Legislation.Term.less $b $a)
+  checkAtom s
+  applyContext (entry src s) ctx
+
+syntax "legal_quantity " str : term
+macro_rules
+  | `(legal_quantity $s:str) => quantity s s.getString none
 
 private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
   let conjunction := (s.splitOn " and ").length > 1
@@ -33,8 +56,7 @@ private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : Mac
   for part in parts do
     let negated := part.startsWith "it is false that "
     let atom := if negated then (part.drop "it is false that ".length).toString else part
-    checkAtom atom
-    let t ← applyContext (entry src atom) ctx
+    let t ← test src atom ctx
     terms := terms.push (← if negated then `(Legislation.Term.neg $t) else pure t)
   let mut result := terms[0]!
   for t in terms.extract 1 terms.size do
@@ -90,9 +112,8 @@ macro_rules
     for relation in [" is included in ", " is ", " are "] do
       if let [lhs, rhs] := body.splitOn relation then
         checkAtom lhs
-        checkAtom rhs
         let a ← applyContext (entry s lhs) ctx
-        let b ← applyContext (entry s rhs) ctx
+        let b ← quantity s rhs ctx
         if relation == " is included in " then return ← `($a ∈ $b)
         return ← `($a = $b)
     Macro.throwError "expected a defined relation between noun phrases"
