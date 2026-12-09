@@ -19,7 +19,12 @@ private def checkAtom (s : String) : MacroM Unit := do
 
 private def entry (src : Syntax) (s : String) := mkIdentFrom src (Name.mkSimple s)
 
-private def condition (src : Syntax) (s : String) (ctx : Lean.Term) : MacroM Lean.Term := do
+private def applyContext (t : Lean.Term) (ctx : Option Lean.Term) : MacroM Lean.Term :=
+  match ctx with
+  | some x => `($t $x)
+  | none => pure t
+
+private def condition (src : Syntax) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
   let conjunction := (s.splitOn " and ").length > 1
   let disjunction := (s.splitOn " or ").length > 1
   if conjunction && disjunction then Macro.throwError "name the grouped subcondition first"
@@ -29,7 +34,7 @@ private def condition (src : Syntax) (s : String) (ctx : Lean.Term) : MacroM Lea
     let negated := part.startsWith "it is false that "
     let atom := if negated then (part.drop "it is false that ".length).toString else part
     checkAtom atom
-    let t ← `($(entry src atom) $ctx)
+    let t ← applyContext (entry src atom) ctx
     terms := terms.push (← if negated then `(Legislation.Term.neg $t) else pure t)
   let mut result := terms[0]!
   for t in terms.extract 1 terms.size do
@@ -37,13 +42,13 @@ private def condition (src : Syntax) (s : String) (ctx : Lean.Term) : MacroM Lea
       else `(Legislation.Term.either $result $t)
   return result
 
-syntax "legal_condition " str " at " term : term
+syntax "legal_condition " str (" at " term)? : term
 macro_rules
-  | `(legal_condition $s:str at $ctx) => condition s s.getString ctx
+  | `(legal_condition $s:str $[at $ctx]?) => condition s s.getString ctx
 
-syntax "legal_rule " str str " at " term : term
+syntax "legal_rule " str str (" at " term)? : term
 macro_rules
-  | `(legal_rule $cite:str $s:str at $ctx) => do
+  | `(legal_rule $cite:str $s:str $[at $ctx]?) => do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let pieces := ((raw.dropEnd 1).toString).splitOn " when "
@@ -60,14 +65,15 @@ macro_rules
         checkAtom verb
         -- A verb takes a typed subject. Vocabulary entries can restrict its
         -- domain, e.g. to the trustee or key holders alone.
-        let action ← `($(entry s verb) ($(entry s subject) $ctx) $ctx)
+        let who ← applyContext (entry s subject) ctx
+        let action ← applyContext (← `($(entry s verb) $who)) ctx
         return ← `(Legislation.Rule.mk $cite $guard $(mkIdent force) $action .unspecified none)
     Macro.throwError "expected a single legal-English modal"
 /-- A declarative clause defines a typed relationship. Both noun phrases
 must denote values of the same type; membership requires a matching list. -/
-syntax "legal_fact " str " at " term : term
+syntax "legal_fact " str (" at " term)? : term
 macro_rules
-  | `(legal_fact $s:str at $ctx) => do
+  | `(legal_fact $s:str $[at $ctx]?) => do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
@@ -75,8 +81,8 @@ macro_rules
       if let [lhs, rhs] := body.splitOn relation then
         checkAtom lhs
         checkAtom rhs
-        let a ← `($(entry s lhs) $ctx)
-        let b ← `($(entry s rhs) $ctx)
+        let a ← applyContext (entry s lhs) ctx
+        let b ← applyContext (entry s rhs) ctx
         if relation == " is included in " then return ← `($a ∈ $b)
         return ← `($a = $b)
     Macro.throwError "expected a defined relation between noun phrases"
