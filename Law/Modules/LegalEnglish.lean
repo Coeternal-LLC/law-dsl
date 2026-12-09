@@ -91,13 +91,25 @@ syntax "legal_condition " str (legalScope)? (" at " term)? : term
 macro_rules
   | `(legal_condition $s:str $[$scope:legalScope]? $[at $ctx]?) => condition s scope s.getString ctx
 
-syntax "legal_rule " str str (legalScope)? (" at " term)? : term
-macro_rules
-  | `(legal_rule $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => do
+/-- A necessary condition restricts an existing grant for this precise force and act. -/
+structure Limit (Q Act : Type) [Signature Q] where
+  citation : String
+  required : Formula Q
+  force : Force
+  act : Act
+
+def Limit.restrict {Q Act} [Signature Q] (limit : Limit Q Act) (grant : Rule Q Act)
+    (_ : grant.force = limit.force) (_ : grant.consequence = limit.act) : Rule Q Act :=
+  { grant with condition := .both limit.required grant.condition }
+
+private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScope))
+    (ctx : Option Lean.Term) (limit : Bool) : MacroM Lean.Term := do
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
-    let pieces := body.splitOn (if body.contains " only when " then " only when " else " when ")
+    unless (body.contains " only when ") == limit do
+      Macro.throwError "only when expresses a limit on a grant; use legal_limit for that construction"
+    let pieces := body.splitOn (if limit then " only when " else " when ")
     let guard ← match pieces with
       | [_] => `(Legislation.Term.literal true)
       | [_, g] => condition s scope g ctx
@@ -113,8 +125,17 @@ macro_rules
         -- domain, e.g. to the trustee or key holders alone.
         let who ← applyContext (← entry s scope subject) ctx
         let action ← applyContext (← `($(← entry s scope verb) $who)) ctx
+        if limit then return ← `(Limit.mk $cite $guard $(mkIdent force) $action)
         return ← `(Legislation.Rule.mk $cite $guard $(mkIdent force) $action .unspecified none)
     Macro.throwError "expected a single legal-English modal"
+syntax "legal_rule " str str (legalScope)? (" at " term)? : term
+macro_rules
+  | `(legal_rule $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => parseProvision cite s scope ctx false
+
+syntax "legal_limit " str str (legalScope)? (" at " term)? : term
+macro_rules
+  | `(legal_limit $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => parseProvision cite s scope ctx true
+
 /-- A declarative clause defines a typed relationship. Both noun phrases
 must denote values of the same type; membership requires a matching list. -/
 syntax "legal_fact " str (legalScope)? (" at " term)? : term

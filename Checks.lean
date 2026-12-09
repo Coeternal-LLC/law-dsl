@@ -361,7 +361,7 @@ phrasebook Payments (amount : Nat) where
   | "the trustee holds office" => (Term.literal true : Formula Question)
 
 private def payment : Rule Question (String × Nat) :=
-  legal_rule "5.3" "The trustee may pay the fee only when the trustee holds office and the instrument permits payment." using Payments(25)
+  legal_rule "5.3" "The trustee may pay the fee when the trustee holds office and the instrument permits payment." using Payments(25)
 
 example : payment.force = .may := rfl
 example : payment.condition = .both (.literal true) (.literal false) := rfl
@@ -372,4 +372,9 @@ example : payment.consequence = ("trustee", 25) := rfl
 #check_failure (legal_rule "5.3" "The trustee might pay the fee." using Payments(25) : Rule Question (String × Nat))
 #check_failure (legal_rule "5.3" "The trustee may pay a dividend." using Payments(25) : Rule Question (String × Nat))
 #check_failure (legal_rule "5.3" "The trustee may pay the fee." using Payments("wrong type") : Rule Question (String × Nat))
+private def eligibility : LegalEnglish.Limit Question (String × Nat) :=
+  legal_limit "5.3" "The trustee may pay the fee only when the trustee holds office." using Payments(25)
+example : (eligibility.restrict payment rfl rfl).condition = .both (.literal true) payment.condition := rfl
+#check_failure (legal_rule "5.3" "The trustee may pay the fee only when the trustee holds office." using Payments(25) : Rule Question (String × Nat))
+#check_failure (legal_limit "5.3" "The trustee may pay the fee when the trustee holds office." using Payments(25) : LegalEnglish.Limit Question (String × Nat))
 end LegalEnglishChecks
