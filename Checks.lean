@@ -420,3 +420,36 @@ example : (legal_condition "first, second, or first" at ()) =
 #check_failure (legal_condition "first and second, or first" at ())
 
 end LegalEnglishChecks
+
+namespace LegalEnglishChecks
+open Legislation Delaware LegalEnglish
+
+phrasebook Records where
+  | "the manager has signed" => fun (documents : Relative Question Nat) =>
+      Term.both (.literal true) (documents.describes 7)
+  | "the Director has approved" => fun (document : Nat) => (Term.literal (document == 7) : Formula Question)
+
+example : (legal_condition "the manager has not signed what the Director has not approved" using Records()) =
+    Term.neg (.both (.literal true) (.neg (.literal true))) := rfl
+example : (legal_condition "the manager has signed what the Director has not approved" using Records()) =
+    Term.both (.literal true) (.neg (.literal true)) := rfl
+example : (legal_condition "it is false that it is false that first" at ()) =
+    Term.neg (.neg (first ())) := rfl
+
+private def code (source : String) :=
+  match Conditions.parse source with | .error d => d.code | .ok _ => "ok"
+
+#guard code "the manager has not signed what the Director has not approved and second" == "CLAUSE_SCOPE"
+#guard code "first or second and third" == "MIXED_CONNECTIVE"
+#guard code "first and/or second" == "AND_OR"
+#guard code "SUBJECT to clause 1" == "PRIORITY"
+#guard code "first provided, however, that second" == "PROVISO"
+#guard code "not first" == "NEG_PLACEMENT"
+#guard code "first or" == "EMPTY_LITERAL"
+#guard code "first, second" == "BAD_LIST"
+#guard code "first!" == "BAD_CHAR"
+#guard code (String.intercalate " and " (List.replicate (Conditions.maxOperands + 1) "first")) == "RESOURCE_LIMIT"
+#guard code (String.join (List.replicate (Conditions.maxNegations + 1) "it is false that ") ++ "first") == "RESOURCE_LIMIT"
+#check_failure (legal_rule "1" "Notwithstanding clause one, The trustee may pay the fee." using Payments(25) : Rule Question (String × Nat))
+
+end LegalEnglishChecks

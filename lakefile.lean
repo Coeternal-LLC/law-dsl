@@ -26,3 +26,6 @@ package Legislation where
 @[default_target] lean_lib Checks
 @[default_target] lean_exe legis where
   root := `Main
+
+lean_exe «legal-english» where
+  root := `LegalEnglishMain

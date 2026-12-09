@@ -95,3 +95,22 @@ Importing `Law` includes [typed assertions and reliance rules](Law/Library/Attri
 A fronted “Once …, …” condition tests the evidence available at the view being evaluated. A `legal_powers` lead-in ending in “has the following powers.” shares that condition and subject across numbered infinitives. Each item declares its own rule. “The sole member of X is Y” proves that for every candidate, membership in X is equivalent to identity with Y.
 
 A coordinated obligation such as “the key holders must halt operations and deliver the assets” can use `legal_pair`. Each action keeps its own rule under the shared condition. Use `legal_status` for an operative status such as “takes effect” and `legal_recognition` when the description of a record itself requires evidence. The latter checks the record's identity, the evidence supporting its description, and any express condition of recognition.
+
+### Parser stops and condition inspection
+
+The Lean macros and the condition CLI share a pure Boolean parser. Its token spans are half-open Unicode scalar offsets relative to the supplied condition. Concatenating token texts reproduces the input, including whitespace. The AST separates coordination, clause-local negation, and the object of a `what` relative. In “the manager has not signed what the Director has not approved”, the inner negative builds a description of documents. The outer negative scopes over signing that description. A typed verb reading must specify how it uses the description. Missing evidence retains the DSL's ordinary unknown value.
+
+```sh
+printf '%s' 'the manager has not signed what the Director has not approved' |
+  lake exe legal-english parse-condition --json 'the manager has signed' 'the Director has approved'
+```
+
+The optional arguments are the permitted atomic predicate readings. Without them, the CLI reports syntactic structure only. Lean additionally checks domain types and resolves composed noun and verb books. The CLI currently accepts conditions. The surrounding charter sentence forms continue to elaborate in Lean.
+
+Diagnostics have a code, span, production, suggestion and disposition. An ingestion caller can use these stopping rules:
+
+- `needs_review` stops the rewrite for ambiguous attachment, mixed connectives, `and/or`, priority, and provisos. Continue after an explicit grouping or interpretation is supplied.
+- `revise_input` returns a local error such as a missing operand or an unknown declared reading. Retry after changing the input or vocabulary.
+- `limit_reached` stops on more than 16 KiB per input, 2,048 significant tokens, 128 Boolean operands or list powers, or 16 nested negatives per predicate. Split at a clause boundary before retrying. A second free relative or coordination following a free relative currently requires explicit disambiguation.
+
+The design draws on Attempto's distinction between lexical and grammatical analysis, Logical English's parameterized domain readings, and GF's separation of grammatical structure from domain interpretation. [Attempto parser](https://github.com/Attempto/APE) · [Logical English for Legal Applications](https://www.doc.ic.ac.uk/~rak/papers/LE%20for%20LA.pdf) · [GF Resource Grammar Library](https://www.grammaticalframework.org/lib/doc/synopsis/index.html)

@@ -1,4 +1,5 @@
 import Lean
+import Law.Modules.LegalEnglish.Condition
 import Law.Core.Language
 
 /-! A small drafting grammar. A rule consists of a subject, a modal, a verb
@@ -8,13 +9,19 @@ Mixed conjunction and disjunction require a separately defined subcondition. -/
 namespace Legislation.LegalEnglish
 open Lean
 
+private def raiseDiagnostic {α} (src : Syntax) (d : Conditions.Diagnostic) : MacroM α :=
+  Macro.throwErrorAt src s!"{d.code} ({d.disposition}) in {d.rule} [{d.span.start}, {d.span.stop}): {d.message}. {d.suggestion}"
+
+private def preflight (src : StrLit) : MacroM Unit := do
+  if let .error d := Conditions.checkedTokens src.getString then raiseDiagnostic src d
+
 private def words (s : String) := s.splitOn " "
 
 private def checkAtom (s : String) : MacroM Unit := do
   unless !s.isEmpty && (words s).all (fun w => !w.isEmpty &&
       w.toList.all (fun c => c.isAlphanum || c == '-' || c == '\'') &&
       !(["and", "or", "not", "if", "when", "unless", "only", "may", "shall", "must",
-         "can", "means", "cannot", "plus", "minus", "exceed", "comprise"].contains w.toLower)) do
+         "can", "means", "cannot", "plus", "minus", "exceed", "comprise", "includes", "notwithstanding"].contains w.toLower)) do
     Macro.throwError s!"unsupported or compound legal-English phrase: {s}"
 
 declare_syntax_cat legalScope
@@ -39,6 +46,7 @@ macro_rules
     let mut decls := #[]
     for row in rows do
       let `(reading| | $phrase:str => $body:term) := row | Macro.throwError "expected a reading"
+      preflight phrase
       checkAtom phrase.getString
       let name := mkIdentFrom phrase (book.getId ++ Name.mkSimple phrase.getString)
       decls := decls.push (← `(set_option linter.unusedVariables false in def $name $params* := $body))
@@ -109,31 +117,41 @@ private def predication (src : Syntax) (scope : TSyntax `legalScope) (s : String
 
 syntax "legal_quantity " str (legalScope)? : term
 macro_rules
-  | `(legal_quantity $s:str $[$scope:legalScope]?) => quantity s scope s.getString none
+  | `(legal_quantity $s:str $[$scope:legalScope]?) => do
+    preflight s
+    quantity s scope s.getString none
+
+/-- A free relative supplies an object description to its governing predicate.
+The verb's typed reading determines how that description is used. -/
+structure Relative (Q α : Type) [Signature Q] where
+  describes : α → Formula Q
+
+private def wrapNegations (frame : Conditions.Frame) (body : Lean.Term) : MacroM Lean.Term := do
+  let mut result := body
+  for _ in frame.negations do result ← `(Legislation.Term.neg $result)
+  return result
 
 private def condition (src : Syntax) (scope : Option (TSyntax `legalScope)) (s : String) (ctx : Option Lean.Term) : MacroM Lean.Term := do
-  -- In a serial coordination the final connective governs every item.
-  let mut s := s
-  for op in ["and", "or"] do
-    let marker := ", " ++ op ++ " "
-    if s.contains marker then
-      let [first, last] := s.splitOn marker | Macro.throwError "expected a single final connective"
-      s := String.intercalate (" " ++ op ++ " ") (first.splitOn ", " ++ [last])
-  let conjunction := (s.splitOn " and ").length > 1
-  let disjunction := (s.splitOn " or ").length > 1
-  if conjunction && disjunction then Macro.throwError "name the grouped subcondition first"
-  let parts := s.splitOn (if conjunction then " and " else " or ")
+  let parsed ← match Conditions.parse s with
+    | .ok ast => pure ast
+    | .error d => raiseDiagnostic src d
   let mut terms := #[]
-  for part in parts do
-    let negated := part.startsWith "it is false that " || part.contains " has not "
-    let atom := if part.startsWith "it is false that " then (part.drop "it is false that ".length).toString else part.replace " has not " " has "
-    let t ← match scope with
+  for leaf in parsed.literals do
+    let resolve := fun atom => match scope with
       | some book => if isComposed book then predication src book atom else test src scope atom ctx
       | none => test src none atom ctx
-    terms := terms.push (← if negated then `(Legislation.Term.neg $t) else pure t)
+    let verb ← resolve leaf.matrix.phrase
+    let body ← match leaf.object with
+      | none => pure verb
+      | some obj => do
+        let predicate ← resolve obj.predicate.phrase
+        let arg := mkIdent (← Macro.addMacroScope `candidate)
+        let matchesBody ← wrapNegations obj.predicate (← `($predicate $arg))
+        `($verb (Relative.mk (fun $arg => $matchesBody)))
+    terms := terms.push (← wrapNegations leaf.matrix body)
   let mut result := terms[0]!
   for t in terms.extract 1 terms.size do
-    result ← if conjunction then `(Legislation.Term.both $result $t)
+    result ← if parsed.joiner == some .all then `(Legislation.Term.both $result $t)
       else `(Legislation.Term.either $result $t)
   return result
 
@@ -168,6 +186,7 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
     (ctx : Option Lean.Term) (limit : Bool) (record : Bool := false) (status : Bool := false) : MacroM Lean.Term := do
     if let some book := scope then
       if isComposed book && ctx.isSome then Macro.throwError "pass context through the noun and verb books"
+    preflight s
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString.replace " while " " when "
@@ -253,11 +272,14 @@ syntax "|" ident " => " str : powerItem
 syntax "legal_powers " str str bracketedBinder* " : " term legalScope " where " powerItem+ : command
 macro_rules
   | `(legal_powers $cite:str $head:str $params:bracketedBinder* : $ty:term $scope:legalScope where $items:powerItem*) => do
+    preflight head
+    if items.size > Conditions.maxOperands then raiseDiagnostic head (Conditions.overBudget ⟨0, 0⟩ "too many powers")
     let (guard, main) ← onceParts head.getString
     let some who := main.dropSuffix? " has the following powers." | Macro.throwError "expected a list of powers"
     let mut decls := #[]
     for item in items do
       let `(powerItem| | $name:ident => $text:str) := item | Macro.throwError "expected a named power"
+      preflight text
       let some act := text.getString.dropPrefix? "To " | Macro.throwError "expected an infinitive beginning with To"
       let sentence := Syntax.mkStrLit ("Once " ++ guard ++ ", " ++ who.toString ++ " has the power to " ++ act.toString)
       let rule ← parseProvision cite sentence scope none false
@@ -269,6 +291,7 @@ Each verb phrase produces a distinct rule with the force of the lead-in. -/
 syntax "legal_pair " str str "(" ident "," ident ")" bracketedBinder* " : " term legalScope : command
 macro_rules
   | `(legal_pair $cite:str $text:str ($first:ident, $second:ident) $params:bracketedBinder* : $ty:term $scope:legalScope) => do
+    preflight text
     let raw := text.getString
     let some body := raw.dropSuffix? "." | Macro.throwError "expected a period"
     let [guard, main] := body.toString.splitOn ", " | Macro.throwError "expected a fronted condition"
@@ -287,6 +310,7 @@ must denote values of the same type; membership requires a matching list. -/
 syntax "legal_fact " str (legalScope)? (" at " term)? : term
 macro_rules
   | `(legal_fact $s:str $[$scope:legalScope]? $[at $ctx]?) => do
+    preflight s
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
