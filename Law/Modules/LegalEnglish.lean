@@ -190,6 +190,13 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
       | [_, g] => condition s scope g ctx
       | _ => Macro.throwError "expected at most one when-clause"
     let mut main := pieces.head!
+    -- An evidenced record may carry a further qualification inside a
+    -- fronted condition: Once G, the decision counts as X if it is signed.
+    let mut qualification : Option Lean.Term := none
+    if record && front.isSome then
+      if let [head, test] := main.splitOn " if " then
+        main := head
+        qualification := some (← condition s scope test ctx)
     if status then
       if let some subject := main.dropSuffix? " takes effect" then
         main := subject.toString ++ " is recognized as effective"
@@ -211,7 +218,10 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
           unless force == ``Force.countsAs do Macro.throwError "expected a recognition of an evidenced subject"
           let who ← applyContext (← entry s scope subject) ctx
           let action ← applyContext (← `($(← entry s scope verb) (Evidenced.referent $who))) ctx
-          return ← `(Legislation.Rule.mk $cite (.both (Evidenced.evidence $who) $guard) .countsAs $action .unspecified none)
+          let evidence ← match qualification with
+            | none => `(Evidenced.evidence $who)
+            | some q => `(Legislation.Term.both (Evidenced.evidence $who) $q)
+          return ← `(Legislation.Rule.mk $cite (.both $evidence $guard) .countsAs $action .unspecified none)
         let unary := do
           let who ← applyContext (← entry s scope subject) ctx
           applyContext (← `($(← entry s scope verb) $who)) ctx
