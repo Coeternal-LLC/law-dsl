@@ -26,7 +26,8 @@ private def run (source : String) (phrases : List String) : Except Diagnostic Js
     for f in [literal.matrix] ++ literal.object.toList.map (·.predicate) do
       unless phrases.isEmpty || phrases.contains f.phrase do
         throw ⟨"UNKNOWN_PHRASE", f.span, "vocabulary", s!"unknown reading '{f.phrase}'", "declare the predicate reading"⟩
-  return Json.mkObj [("ast", Json.mkObj [
+  return Json.mkObj [("validation", if phrases.isEmpty then "syntax_only" else "predicate_names"),
+    ("ast", Json.mkObj [
     ("connective", match ast.joiner with | none => Json.null | some .all => "and" | some .any => "or"),
     ("literals", toJson (ast.literals.map literalJson))]),
     ("tokens", toJson (ast.tokens.map fun t => Json.mkObj [("text", toJson t.text), ("span", spanJson t.toSpan)])),

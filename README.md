@@ -105,7 +105,7 @@ printf '%s' 'the manager has not signed what the Director has not approved' |
   lake exe legal-english parse-condition --json 'the manager has signed' 'the Director has approved'
 ```
 
-The optional arguments are the permitted atomic predicate readings. Without them, the CLI reports syntactic structure only. Lean additionally checks domain types and resolves composed noun and verb books. The CLI currently accepts conditions. The surrounding charter sentence forms continue to elaborate in Lean.
+The optional arguments are the permitted atomic predicate readings. Successful JSON identifies the check as `predicate_names` when a vocabulary is supplied and `syntax_only` otherwise. Lean additionally checks domain types and resolves composed noun and verb books. The CLI currently accepts conditions. The surrounding charter sentence forms continue to elaborate in Lean.
 
 Diagnostics have a code, span, production, suggestion and disposition. An ingestion caller can use these stopping rules:
 
