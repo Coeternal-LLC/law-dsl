@@ -51,6 +51,21 @@ def loyalty (c : Company) (r : Register c) (m : Person) : Norm :=
 
 These examples use the Delaware vocabulary after `import Law`, in its namespace with `open Legislation`. A drafter can add another definition or consequence in the same way. Membership is itself a term derived from formation, transfer and cessation. Passing an organization to `individual`, using an act from company A in a rule for company B, or offering a receipt for the expression `member c r m` fails elaboration. [Language](Law/Core/Language.lean) · [Delaware definitions](Law/Delaware/Chapter81/General/Definitions.lean) · [Member duties](Law/Delaware/Chapter81/MemberRelations/Conduct.lean)
 
+## Draft in controlled legal English
+
+Import `Law.Modules.LegalEnglish` to write operative sentences verbatim. A `phrasebook` declares the typed readings available to a clause. Its parameters carry the identified subjects of the provision. The same parameters reach its evidence questions and its consequence. Each primitive reading is a drafting choice that needs review.
+
+| Construction | Lean meaning |
+|---|---|
+| `A and B`, `A or B`, `it is false that A` | Conjunction, disjunction and negation of evidentiary conditions |
+| `X shall`, `X shall not`, `X may`, `X has power to`, `X is recognized as` | Duty, prohibition, permission, power and recognition |
+| `when` in a rule | Condition for applying the rule |
+| `only when` in a limit | Necessary condition attached to an independent grant for the same act and force |
+| `A plus B`, `A minus B`, `A exceed B` | Addition, subtraction and strict comparison of quantities with compatible units |
+| `is`, `is included in`, `comprise` | Equality, membership and exhaustive enumeration in a proposition that the drafter can prove |
+
+Use `using Book(arguments)` to restrict lookup to the selected phrasebook. Unknown phrases and mixed, ungrouped conjunctions and disjunctions fail to compile. Name a subcondition to express its grouping. The charter uses this form throughout its numbered clauses. [Grammar](Law/Modules/LegalEnglish.lean) · [Checked examples](Checks.lean) · [Charter reader](https://coeternal-llc.github.io/coeternal-charter/)
+
 ## Supply facts and decisions
 
 The drafting command `evidence_vocabulary` declares each primitive question’s subjects, answer sort, source, and competent issuer. A receipt fixes a single question and its answer, the evidence reference, valid interval, and recording time. The supplied ledger also scopes a record to an observer or makes it public. Two conflicting receipts at the same latest record time leave that question unresolved. A court decision indexed by one case, or a finding about one resident in a breach, cannot silently move to another. [Vocabulary](Law/Delaware/Vocabulary/Evidence.lean) · [Drafting command](Law/Core/Drafting.lean) · [Ledger](Law/Core/RecordBook.lean)
