@@ -145,6 +145,11 @@ def Limit.restrict {Q Act} [Signature Q] (limit : Limit Q Act) (grant : Rule Q A
     (_ : grant.force = limit.force) (_ : grant.consequence = limit.act) : Rule Q Act :=
   { grant with condition := .both limit.required grant.condition }
 
+private def onceParts (body : String) : MacroM (String × String) := do
+  let some rest := body.dropPrefix? "Once " | Macro.throwError "expected an initial Once condition"
+  let [guard, main] := rest.toString.splitOn ", " | Macro.throwError "expected one comma after the Once condition"
+  return (guard, main)
+
 private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScope))
     (ctx : Option Lean.Term) (limit : Bool) : MacroM Lean.Term := do
     if let some book := scope then
@@ -154,14 +159,18 @@ private def parseProvision (cite s : StrLit) (scope : Option (TSyntax `legalScop
     let body := (raw.dropEnd 1).toString
     unless (body.contains " only when ") == limit do
       Macro.throwError "only when expresses a limit on a grant; use legal_limit for that construction"
-    let pieces := body.splitOn (if limit then " only when " else " when ")
+    let pieces ← if body.startsWith "Once " then do
+      if limit || body.contains " when " then Macro.throwError "expected one shared execution condition"
+      let (guard, main) ← onceParts body
+      pure [main, guard]
+    else pure (body.splitOn (if limit then " only when " else " when "))
     let guard ← match pieces with
       | [_] => `(Legislation.Term.literal true)
       | [_, g] => condition s scope g ctx
       | _ => Macro.throwError "expected at most one when-clause"
     let main := pieces.head!
     for (modal, force) in [(" shall not ", ``Force.mustNot), (" shall ", ``Force.must),
-        (" may ", ``Force.may), (" has power to ", ``Force.empowered),
+        (" may ", ``Force.may), (" has power to ", ``Force.empowered), (" has the power to ", ``Force.empowered),
         (" is recognized as ", ``Force.countsAs)] do
       if let [subject, verb] := main.splitOn modal then
         checkAtom subject
@@ -185,6 +194,23 @@ syntax "legal_limit " str str (legalScope)? (" at " term)? : term
 macro_rules
   | `(legal_limit $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => parseProvision cite s scope ctx true
 
+declare_syntax_cat powerItem
+syntax "|" ident " => " str : powerItem
+/-- A shared lead-in scopes each separately named power. Numbering is presentational. -/
+syntax "legal_powers " str str bracketedBinder* " : " term legalScope " where " powerItem+ : command
+macro_rules
+  | `(legal_powers $cite:str $head:str $params:bracketedBinder* : $ty:term $scope:legalScope where $items:powerItem*) => do
+    let (guard, main) ← onceParts head.getString
+    let some who := main.dropSuffix? " has the following powers." | Macro.throwError "expected a list of powers"
+    let mut decls := #[]
+    for item in items do
+      let `(powerItem| | $name:ident => $text:str) := item | Macro.throwError "expected a named power"
+      let some act := text.getString.dropPrefix? "To " | Macro.throwError "expected an infinitive beginning with To"
+      let sentence := Syntax.mkStrLit ("Once " ++ guard ++ ", " ++ who.toString ++ " has the power to " ++ act.toString)
+      let rule ← parseProvision cite sentence scope none false
+      decls := decls.push (← `(def $name $params* : $ty := $rule))
+    return Lean.mkNullNode decls
+
 /-- A declarative clause defines a typed relationship. Both noun phrases
 must denote values of the same type; membership requires a matching list. -/
 syntax "legal_fact " str (legalScope)? (" at " term)? : term
@@ -193,6 +219,14 @@ macro_rules
     let raw := s.getString
     unless raw.endsWith "." do Macro.throwError "expected a final period"
     let body := (raw.dropEnd 1).toString
+    if let some membership := body.dropPrefix? "The sole member of " then
+      let [company, member] := membership.toString.splitOn " is " | Macro.throwError "expected a company and its sole member"
+      checkAtom company
+      checkAtom member
+      let relation ← applyContext (← entry s scope "member of") ctx
+      let c ← applyContext (← entry s scope company) ctx
+      let m ← applyContext (← entry s scope member) ctx
+      return ← `(∀ candidate, $relation $c candidate ↔ candidate = $m)
     if let [subject, items] := body.splitOn " comprise " then
       checkAtom subject
       let [initial, last] := items.splitOn " and " | Macro.throwError "expected a final and in the list"
