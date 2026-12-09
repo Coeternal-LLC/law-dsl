@@ -1,3 +1,4 @@
+import Law.Modules.LegalEnglish
 import Law
 import Law.Reader.Example
 
@@ -337,3 +338,15 @@ open Legislation Example
 #guard checkInvariant {sunsetModel with book := fun _ => records []}
   sunsetInvariant == .missingEvidence [.implemented, .early]
 end Delaware.Checks
+
+namespace LegalEnglishChecks
+open Legislation Delaware
+private def first (_ : Unit) : Formula Question := .literal true
+private def second (_ : Unit) : Formula Question := .literal false
+example : (legal_condition "first and second" at ()) = Term.both (first ()) (second ()) := rfl
+example : (legal_condition "first or second" at ()) = Term.either (first ()) (second ()) := rfl
+example : (legal_condition "it is false that second" at ()) = Term.neg (second ()) := rfl
+#check_failure (legal_condition "first plus second" at ())
+#check_failure (legal_condition "first or second and first" at ())
+#check_failure (legal_condition "first unless second" at ())
+end LegalEnglishChecks
