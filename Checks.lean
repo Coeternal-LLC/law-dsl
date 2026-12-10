@@ -349,6 +349,12 @@ example : (legal_condition "it is false that second" at ()) = Term.neg (second (
 #check_failure (legal_condition "first plus second" at ())
 #check_failure (legal_condition "first or second and first" at ())
 #check_failure (legal_condition "first unless second" at ())
+example : (legal_definition "1" "“Both” means first and second." at ()).meaning = Term.both (first ()) (second ()) := rfl
+example : (legal_definition "1" "“Both” means first and second." at ()).term = "Both" := rfl
+example : (legal_definition "1" "Either means first or second." at ()).meaning = Term.either (first ()) (second ()) := rfl
+#check_failure (legal_definition "1" "“Both” means first and second" at ())
+#check_failure (legal_definition "1" "“First or second” means first." at ())
+#check_failure (legal_definition "1" "“Both” means first means second." at ())
 end LegalEnglishChecks
 
 namespace LegalEnglishChecks

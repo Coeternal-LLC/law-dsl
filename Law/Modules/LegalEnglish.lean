@@ -305,6 +305,39 @@ macro_rules
         return Lean.mkNullNode #[← build first a, ← build second b]
     Macro.throwError "expected coordinated duties or powers"
 
+/-- A definition gives a term the meaning of a declared reading or of a
+condition over declared readings. The meaning keeps its reading's type, so a
+connective is allowed only where the readings are formulas. The term may sit
+in quotation marks; it must be a phrase in its own right. -/
+structure Definition (α : Type) where
+  citation : String
+  term : String
+  meaning : α
+
+private def unquote (s : String) : String :=
+  match s.dropPrefix? "“" with
+  | some rest => match rest.toString.dropSuffix? "”" with
+    | some core => core.toString
+    | none => s
+  | none => match s.dropPrefix? "\"" with
+    | some rest => match rest.toString.dropSuffix? "\"" with
+      | some core => core.toString
+      | none => s
+    | none => s
+
+syntax "legal_definition " str str (legalScope)? (" at " term)? : term
+macro_rules
+  | `(legal_definition $cite:str $s:str $[$scope:legalScope]? $[at $ctx]?) => do
+    preflight s
+    let raw := s.getString
+    unless raw.endsWith "." do Macro.throwError "expected a final period"
+    let body := (raw.dropEnd 1).toString
+    let [lhs, rhs] := body.splitOn " means " | Macro.throwError "expected one term, means, and its meaning"
+    let term := unquote lhs
+    checkAtom term
+    let meaning ← condition s scope rhs ctx
+    `(Definition.mk $cite $(Syntax.mkStrLit term) $meaning)
+
 /-- A declarative clause defines a typed relationship. Both noun phrases
 must denote values of the same type; membership requires a matching list. -/
 syntax "legal_fact " str (legalScope)? (" at " term)? : term
