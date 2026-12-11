@@ -226,6 +226,8 @@ structure Entry where
   sentence : Option Nat := none
   per : Option String := none
   takesAssets : Bool := false
+  /-- A status that the text alone defines: it has a condition and no other effect. -/
+  bare : Bool := false
   deriving Inhabited
 
 /-- What stands in a slot `_` of a declared phrase. -/
@@ -343,7 +345,8 @@ private def declaredEntries : CommandElabM (Array Entry) := do
           | .str (.str (.str .anonymous "per") occasion) p => if p == phrase then some occasion else none
           | _ => none
         let takesAssets := names.contains ((Name.anonymous.str "takes").str phrase)
-        out := out.push { kind, phrase, name := (vocab.str kind).str phrase, per, takesAssets }
+        let bare := names.contains ((Name.anonymous.str "bare").str phrase)
+        out := out.push { kind, phrase, name := (vocab.str kind).str phrase, per, takesAssets, bare }
     | _ => pure ()
   return out
 
@@ -1071,7 +1074,8 @@ private partial def statusTail (status : Entry) (fillers : Array Filler) (leadin
   let leads := (tokenize status.phrase)[0]? == some "_"
   for h : i in [0:fillers.size] do
     modify fun st => { st with clause := 0, role := if i == 0 && leads then "subject" else "object" }
-    holder ← `($holder $(← fillerTerm fillers[i]))
+    let filled ← fillerTerm fillers[i]
+    unless status.bare do holder ← `($holder $filled)
   let general := leading.isEmpty && fillers.all (fun f => match f with | .intro _ _ => true | _ => false)
   let subjects := (← get).vars.size
   let (conditions, required) ← trailing leading
@@ -1080,15 +1084,18 @@ private partial def statusTail (status : Entry) (fillers : Array Filler) (leadin
   let doubt ← settle ruleName "differ"
   let guard ← allOf (conditions ++ doubt.toArray)
   let cite := Syntax.mkStrLit (r.number.getD (r.inArticle.getD ""))
-  let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $guard Legislation.Force.countsAs $holder .unspecified none))
-    (← `(Legislation.Rule $q $acts))
-  introduce r.src r.trace ((rulesRoot.str (homeOf r)).str s!"s{r.index}") value type
+  unless status.bare do
+    let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $guard Legislation.Force.countsAs $holder .unspecified none))
+      (← `(Legislation.Rule $q $acts))
+    introduce r.src r.trace ((rulesRoot.str (homeOf r)).str s!"s{r.index}") value type
   let mut whenName := Name.anonymous
   if general && (← get).vars.size == subjects then
     whenName := ((vocab.str "when").str status.phrase).str s!"c{(← get).current}"
     let mut holds ← `(($guard : Legislation.Formula $q))
     for (_, id, ty) in (← get).vars.reverse do holds ← `(fun ($id : $ty) => $holds)
-    introduce r.src false whenName holds
+    introduce r.src (status.bare && r.trace) whenName holds
+  else if status.bare then
+    oops m!"“{status.phrase}” is defined by the text, so the sentence must be general: begin with the thing, as in “A company … when …”"
   record { kind := "status", phrase := status.phrase, name := whenName, sentence := some (← get).current }
 
 /-- “[If C,] X must V [object] [and V] [if C] [only when C] [unless C].” -/
@@ -1344,6 +1351,12 @@ scoped elab "act " phrase:str " := " value:term : command => simpleEdge "act" "A
 scoped elab "statement " phrase:str " := " value:term : command => simpleEdge "statement" "Evidence" phrase value
 /-- `status "_ is autonomous" := autonomous`: something the text says a thing is, when a condition holds. -/
 scoped elab "status " phrase:str " := " value:term : command => simpleEdge "status" "Action" phrase value
+/-- `status "_'s launch agreement is in effect"`, with no value: a condition that a sentence of the text defines. -/
+scoped elab "status " phraseStx:str : command => do
+  let phrase := phraseOf phraseStx.getString
+  noDuplicate phraseStx phrase
+  marker phraseStx ((vocab.str "status").str phrase)
+  marker phraseStx ((vocab.str "bare").str phrase)
 
 /-- `category "company" := Principal` names a kind of thing that a sentence can range over:
 “each company … that company”. `category "motion" of company := Motion` is a kind that belongs to another. -/
