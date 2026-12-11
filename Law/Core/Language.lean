@@ -279,7 +279,8 @@ end Term
 The parties and the action are values of the enacted vocabulary. A rule pairs
 a condition with its consequence. Establishing its application requires a
 kernel-checkable derivation for that very book, view, and rule. -/
-inductive Force | must | may | mustNot | countsAs | liable | empowered
+/- `unable`: the act is beyond the actor's power (“only X has power to …”, said of everyone else). -/
+inductive Force | must | may | mustNot | countsAs | liable | empowered | unable
   deriving Repr, DecidableEq
 /- § 8007(a)(2) “within 24 months”; § 81-402(b) “keep the AIC adequately capitalized”.
    A declared deadline or interval is a legislative value expression and has

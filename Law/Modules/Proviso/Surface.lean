@@ -16,6 +16,18 @@ the text tie phrases to parties, assets, acts and evidence questions.
   `added "sentence"` supplies text that the original lacks. An article in
   `mode strict` allows none of these.
 
+* A sentence that ends in a colon introduces a list: numbered powers, lettered items that each
+  take the place of “each of the following”, or lettered conditions after “if:”, “when:”,
+  “while:” or “unless:”.
+* “X may … only when C” limits a permission that another sentence grants, and is compiled into
+  that permission. A limit stated for a narrower kind of thing (`category … kind of …`) applies
+  to the things of that kind.
+* “Only X may …” and “X alone has power to …” also put the act beyond everyone else.
+* “X has power to …” and “X may …” can be used as conditions: they hold when the sentences
+  that grant them say so.
+* “‘The Trustee’ means the person who …” defines a role. A later sentence that names the
+  Trustee speaks of each person who holds it.
+
 Nothing is compiled until the file ends. Every sentence is then read, and
 definitions are compiled definitions in the order they depend on each other, and then reports
 what is unused, unassigned or undecided.
@@ -118,6 +130,16 @@ structure Limit (Q Act : Type) [Signature Q] where
   required : Formula Q
   force : Force
   act : Act
+
+/-- “A migration is a kind of change.” A limit stated for the narrower kind applies to a
+permission granted for the wider one, wherever the thing is of the narrower kind. -/
+class KindOf (α β : Type) where
+  narrow : β → Option α
+
+def narrowed {Q : Type} [Signature Q] {α : Type} (thing : Option α) (required : α → Formula Q) : Formula Q :=
+  match thing with
+  | some x => required x
+  | none => .literal true
 
 class HasUndecided (α : Type) where
   undecided : String → α
@@ -228,6 +250,10 @@ structure Entry where
   takesAssets : Bool := false
   /-- A status that the text alone defines: it has a condition and no other effect. -/
   bare : Bool := false
+  /-- For a kind of thing: the wider kind it belongs to. -/
+  narrows : Option String := none
+  /-- A term that a sentence defines as “the <kind> who …”. -/
+  role : Bool := false
   deriving Inhabited
 
 /-- What stands in a slot `_` of a declared phrase. -/
@@ -236,6 +262,8 @@ inductive Filler where
   | ref (category : Entry) (word : String)
   | noun (e : Entry)
   | pronoun
+  | number (n : Nat)
+  | role (e : Entry)
   deriving Inhabited
 
 structure Val where
@@ -246,6 +274,17 @@ structure Val where
   build : Lean.Term → CommandElabM Lean.Term
 
 instance : Inhabited Val := ⟨{ build := fun _ => throwError "no value" }⟩
+
+/-- A permission or power that a sentence grants, kept so that other sentences can refer to it. -/
+structure Grant where
+  signature : String
+  force : Name
+  /-- When it holds, as a function of the things the sentence names. -/
+  holds : Name
+  /-- What stands as the actor and in each place of the act: a thing the sentence ranges over, or "". -/
+  places : Array String
+  keys : Array String
+  deriving Inhabited
 
 structure Compile where
   entries : Array Entry
@@ -275,6 +314,12 @@ structure Compile where
   statusHomes : List (String × Nat) := []
   grants : List String := []
   limits : List (Syntax × String) := []
+  /-- Limits read so far: the permission limited, the limit, and the things it ranges over. -/
+  limitDefs : List (String × Name × Array (String × Name)) := []
+  grantDefs : List Grant := []
+  done : List Nat := []
+  /-- What the sentence takes for granted about the holders of the roles it names. -/
+  extra : Array Lean.Term := #[]
 
 abbrev M := StateRefT Compile CommandElabM
 
@@ -344,9 +389,12 @@ private def declaredEntries : CommandElabM (Array Entry) := do
         let per := names.findSome? fun m => match m with
           | .str (.str (.str .anonymous "per") occasion) p => if p == phrase then some occasion else none
           | _ => none
+        let narrows := names.findSome? fun m => match m with
+          | .str (.str (.str .anonymous "narrows") wider) p => if p == phrase then some wider else none
+          | _ => none
         let takesAssets := names.contains ((Name.anonymous.str "takes").str phrase)
         let bare := names.contains ((Name.anonymous.str "bare").str phrase)
-        out := out.push { kind, phrase, name := (vocab.str kind).str phrase, per, takesAssets, bare }
+        out := out.push { kind, phrase, name := (vocab.str kind).str phrase, per, takesAssets, bare, narrows }
     | _ => pure ()
   return out
 
@@ -483,6 +531,19 @@ private def visibleTo (r : Recorded) (e : Entry) : Bool :=
 
 private def introWords : List String := ["each", "any", "every", "a", "an"]
 
+/-- “the person who …”, “the change that …”: the kind of thing, and where the rest begins. -/
+private def roleHead (entries : Array Entry) (toks : Array String) (pos : Nat) : Option (Entry × Nat) := Id.run do
+  unless toks[pos]? == some "the" do return none
+  let mut found : Option (Entry × Nat) := none
+  for e in entries do
+    unless e.kind == "category" do continue
+    let words := tokenize e.phrase
+    if words.isEmpty then continue
+    if toks.extract (pos + 1) (pos + 1 + words.size) == words
+        && ["who", "that", "which"].contains ((toks[pos + 1 + words.size]?).getD "") then
+      if found.all (fun f => (tokenize f.1.phrase).size < words.size) then found := some (e, pos + 2 + words.size)
+  return found
+
 /-- “the operating agreement of X” may also be written “X's operating agreement”. -/
 private def genitive (words : List String) : Option (List String) :=
   if words.length > 2 && words.drop (words.length - 2) == ["of", "_"] then
@@ -501,6 +562,11 @@ private def thingAt (st : Compile) (r : Recorded) (pos : Nat) : Option (Filler �
   let some t := st.toks[pos]? | return none
   let lower := t.toLower
   if lower == "it" then return some (Filler.pronoun, 1)
+  if lower == "the" then
+    for e in st.entries do
+      if e.role && visibleTo r e then
+        let words := tokenize e.phrase
+        if st.toks.extract (pos + 1) (pos + 1 + words.size) == words then return some (Filler.role e, 1 + words.size)
   let isIntro := introWords.contains lower
   unless isIntro || refWords.contains lower do return none
   let skip := if !isIntro && st.toks[pos + 1]? == some "same" then 2 else 1
@@ -551,7 +617,9 @@ private partial def best (st : Compile) (r : Recorded) (kinds : List String) (de
            if article then
              ((best st r ["party", "asset"] false false (pos + 1)).map fun (n, len, _) => (Filler.noun n, len + 1)) <|> direct
            else direct
-         match ranged <|> noun with
+         let number : Option (Filler × Nat) := st.toks[pos]?.bind fun t =>
+           if t != "" && t.all Char.isDigit then t.toNat?.map (fun n => (Filler.number n, 1)) else none
+         match ranged <|> noun <|> number with
          | some (f, n) => fillers := fillers.push f; pos := pos + n
          | none => ok := false
        else
@@ -590,7 +658,93 @@ private def placeOf (r : Recorded) : String :=
   | none, some a => s!"Article {a}"
   | none, none => "the document"
 
+/-- The thing a slot holds, if it is one the sentence ranges over. -/
+private def fillerKey (f : Filler) : M String := do
+  match f with
+  | .intro k _ => return normal k.phrase
+  | .ref k _ => return normal k.phrase
+  | .role e => return "the " ++ e.phrase
+  | .pronoun =>
+    match ((← get).vars.filter (·.1 != "")).toList with
+    | [(key, _, _)] => return key
+    | _ => return ""
+  | _ => return ""
+
+/-- “has power to”, “has authority to” or “may”. -/
+private def powerWords : M (Option Name) := do
+  for words in [["has", "power", "to"], ["has", "the", "power", "to"], ["has", "authority", "to"], ["has", "the", "authority", "to"]] do
+    if ← eatAll words then return some ``Force.empowered
+  if ← eat "may" then return some ``Force.may
+  return none
+
 mutual
+/-- Compile a sentence that this one depends on, and come back to this one. -/
+private partial def compileAside (j : Nat) : M Unit := do
+  let saved ← get
+  if saved.done.contains j || saved.failed.contains j || saved.busy.contains j || saved.compiled.any (·.1 == j)
+      || saved.sentences[j]!.skip then return
+  try
+    compileSentence j
+  catch e =>
+    logException e
+    modify fun st => { st with failed := j :: st.failed }
+  modify fun st => { st with toks := saved.toks, pos := saved.pos, current := saved.current, busy := saved.busy,
+                             vars := saved.vars, clause := saved.clause, coincide := saved.coincide, role := saved.role,
+                             notes := saved.notes, referred := saved.referred, extra := saved.extra }
+
+/-- “X has power to V” as a condition: whatever the sentences granting that power require. -/
+private partial def powerCondition (subject : Lean.Term) (label : String) (force : Name) : M Val := do
+  let r ← here
+  let shown ← rest
+  let some (verb, verbFillers) ← matchPhrase ["act"] | oops m!"no declared act begins “{shown}”"
+  unless verb.kind == "act" do oops m!"no declared act begins “{shown}”"
+  let mut given : Array Lean.Term := #[subject]
+  for f in verbFillers do given := given.push (← fillerTerm f)
+  let signature := s!"{label}||{verb.phrase}"
+  let granted := fun (st : Compile) => st.grantDefs.filter (fun g => g.signature == signature && g.force == force)
+  if (granted (← get)).isEmpty then
+    let st ← get
+    for j in [0:st.sentences.size] do
+      let text := st.sentences[j]!.text
+      if text.contains " may " || text.contains " power to " || text.contains " authority to " then compileAside j
+  let found := granted (← get)
+  if found.isEmpty then oops m!"no sentence grants this: “{label} … {verb.phrase}”"
+  let mut whole : Option Lean.Term := none
+  for g in found.reverse do
+    let mut one ← absolute r.src g.holds
+    for key in g.keys do
+      match (List.range g.places.size).find? (fun i => g.places[i]! == key) with
+      | some i => one ← `($one $(given[i]!))
+      | none => oops m!"this depends on “{key}”, which the phrase does not name, so it cannot be used as a condition"
+    whole := some (← match whole with
+      | some earlier => `(Legislation.Term.either $earlier $one)
+      | none => pure one)
+  let value := whole.get!
+  return { build := fun _ => pure value }
+
+/-- What a limit stated elsewhere requires of the permission this sentence grants. -/
+private partial def applyLimit (limit : Name) (ranged : Array (String × Name)) : M Lean.Term := do
+  let r ← here
+  let st ← get
+  let mut body ← absolute r.src limit
+  let mut wraps : Array (Ident × Ident) := #[]
+  for (key, idName) in ranged do
+    let direct := st.vars.find? fun (k, id, _) => if key == "" then k == "" && id.getId == idName else k == key
+    match direct with
+    | some (_, id, _) => body ← `($body $id)
+    | none =>
+      let wider := (st.entries.find? fun e => e.kind == "category" && normal e.phrase == key).bind (·.narrows)
+      match wider.bind (fun p => st.vars.find? (·.1 == p)) with
+      | some (_, wide, _) =>
+        let x ← freshName "narrow"
+        body ← `($body $x)
+        wraps := wraps.push (x, wide)
+      | none => oops m!"another sentence limits this for “{key}”, which this sentence does not mention"
+  let mut required ← `(Legislation.Proviso.Limit.required $body)
+  for (x, wide) in wraps.reverse do
+    required ← `(Legislation.Proviso.narrowed (Legislation.Proviso.KindOf.narrow $wide) (fun $x => $required))
+  return required
+
 /-- Compile the sentence that defines a term, if it is not compiled yet. -/
 private partial def ensureCompiled (j : Nat) : M Entry := do
   if let some (_, e) := (← get).compiled.find? (·.1 == j) then return e
@@ -604,12 +758,12 @@ private partial def ensureCompiled (j : Nat) : M Entry := do
     logException e
     modify fun st => { st with toks := saved.toks, pos := saved.pos, current := saved.current, vars := saved.vars,
                                clause := saved.clause, coincide := saved.coincide, role := saved.role,
-                               notes := saved.notes, referred := saved.referred,
+                               notes := saved.notes, referred := saved.referred, extra := saved.extra,
                                busy := saved.busy, failed := j :: st.failed }
     oops m!"this sentence uses a term whose definition did not compile"
   modify fun st => { st with toks := saved.toks, pos := saved.pos, current := saved.current, busy := saved.busy,
                              vars := saved.vars, clause := saved.clause, coincide := saved.coincide, role := saved.role,
-                             notes := saved.notes, referred := saved.referred }
+                             notes := saved.notes, referred := saved.referred, extra := saved.extra }
   match (← get).compiled.find? (·.1 == j) with
   | some (_, e) => return e
   | none => oops m!"the sentence at {placeOf saved.sentences[j]!} does not define a term"
@@ -658,6 +812,27 @@ private partial def fillerTerm (f : Filler) : M Lean.Term := do
   let r ← here
   match f with
   | .noun e => if e.kind == "party" then partyTerm e e.phrase else absolute r.src e.name
+  | .number n => return ⟨(Syntax.mkNumLit (toString n)).raw⟩
+  | .role e =>
+    -- “the Trustee” is each thing that holds the role; the sentence takes for granted that it does.
+    let key := "the " ++ e.phrase
+    if let some (_, id, _) := (← get).vars.find? (·.1 == key) then return id
+    let some j := e.sentence | oops m!"“{e.phrase}” is not defined by a sentence"
+    unless j < (← get).current do oops m!"“the {e.phrase}” is used before the sentence that defines it"
+    let st ← get
+    unless st.role != "" || st.coincide do
+      oops m!"“the {e.phrase}” cannot first be named here: name it in the main clause or in an “if” clause"
+    let defined ← ensureCompiled j
+    unless defined.kind == "role" do oops m!"“{e.phrase}” does not name a role"
+    let some category := st.entries.find? (fun c => c.kind == "category" && some (normal c.phrase) == defined.per)
+      | oops m!"“{e.phrase}” names a kind of thing that is not declared"
+    let type ← absolute r.src category.name
+    let id := mkIdent (Name.mkSimple ((normal e.phrase).replace " " "_"))
+    let holds ← absolute r.src defined.name
+    let granted ← `($holds $id)
+    modify fun st => { st with vars := st.vars.push (key, id, type), extra := st.extra.push granted,
+                               notes := st.notes.push (key, st.clause, "the", "holder") }
+    return id
   | .pronoun =>
     match ((← get).vars.filter (·.1 != "")).toList with
     | [(key, id, _)] => mention key; return id
@@ -855,6 +1030,18 @@ private partial def conditionAtom : M Val := do
     flipFrom before
     return { per := inner.per, build := fun index => do `(Legislation.Term.neg $(← inner.build index)) }
   let saved := (← get).pos
+  if let some (who, whoFillers) ← matchPhrase ["party"] then
+    if who.kind == "party" then
+      if let some force ← powerWords then
+        return ← powerCondition (← nounValue who whoFillers) (normal who.phrase) force
+  modify fun st => { st with pos := saved }
+  let st ← get
+  if let some (f, n) := thingAt st (← here) st.pos then
+    modify fun st => { st with pos := st.pos + n }
+    if let some force ← powerWords then
+      let subject ← fillerTerm f
+      return ← powerCondition subject (← fillerKey f) force
+  modify fun st => { st with pos := saved }
   if let some who ← matchNoun ["party"] then
     if who.kind == "party" && (← eat "owns") then
       let some thing ← matchNoun ["asset"] | oops m!"expected a declared asset after “owns”"
@@ -957,7 +1144,18 @@ private partial def definition (scope : Option String) : M Unit := do
   expect "means"
   let _ ← eat ","
   let phrase := String.intercalate " " (stripArticle words.toList)
-  if ← eatAll ["a", "statement", "by"] then
+  if let some (category, after) := roleHead (← get).entries (← get).toks (← get).pos then
+    -- “the person who holds the office” is read as “that person holds the office”.
+    if category.per.isSome then oops m!"a role cannot be defined for “{category.phrase}”, which belongs to another thing"
+    let _ ← fillerTerm (.intro category "each")
+    modify fun st => { st with toks := #["that"] ++ tokenize category.phrase ++ st.toks.extract after st.toks.size, pos := 0,
+                               coincide := true }
+    let holds ← plainTerm (← condition)
+    let #[(_, id, type)] := (← get).vars | oops m!"a role is defined by one thing: “the {category.phrase} who …”"
+    let name := scopedName scope "role" phrase
+    introduce r.src r.trace name (← `(fun ($id : $type) => ($holds : Legislation.Formula $q)))
+    record { kind := "role", phrase, name, scope, sentence := some (← get).current, per := some (normal category.phrase) }
+  else if ← eatAll ["a", "statement", "by"] then
     occasionDefinition phrase scope
   else
     let start := (← get).pos
@@ -1051,6 +1249,7 @@ private partial def settle (name : Name) (objects : String) : M (Option Lean.Ter
     let position := if position == "object" then objects else position
     let reading :=
       if position == "stated" then "every, as written"
+      else if position == "holder" then "each one who holds the role"
       else if st.referred.contains key then "every: mentioned again in another clause"
       else if position == "coincide" then "some or every: the same statement here"
       else if position == "subject" then "every, by convention: the subject of a rule"
@@ -1082,7 +1281,7 @@ private partial def statusTail (status : Entry) (fillers : Array Filler) (leadin
   if required.isSome then oops m!"“only when” limits a permission, not a status"
   let ruleName := (rulesRoot.str (homeOf r)).str s!"s{r.index}"
   let doubt ← settle ruleName "differ"
-  let guard ← allOf (conditions ++ doubt.toArray)
+  let guard ← allOf (conditions ++ (← get).extra ++ doubt.toArray)
   let cite := Syntax.mkStrLit (r.number.getD (r.inArticle.getD ""))
   unless status.bare do
     let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $guard Legislation.Force.countsAs $holder .unspecified none))
@@ -1114,37 +1313,45 @@ private partial def modalSentence : M Unit := do
     if status.kind == "status" then
       statusTail status fillers conditions
       return
-  modify fun st => { st with pos := saved.pos, vars := saved.vars, notes := saved.notes, referred := saved.referred,
+  modify fun st => { st with pos := saved.pos, vars := saved.vars, notes := saved.notes, referred := saved.referred, extra := saved.extra,
                              clause := 0, coincide := false, role := "subject" }
   let shown ← rest
-  let form := "Supported: “X” means …; X owns …; [If C,] X must / must not / may / has power to … [if C] [only when C] [unless C]; X is S when C."
-  let (party, label) ← match ← matchPhrase ["party"] with
-    | some (who, whoFillers) =>
-      unless who.kind == "party" do oops m!"sentence form not recognized at “{shown}”. {form}"
-      pure (← nounValue who whoFillers, who.phrase)
+  let form := "Supported: “X” means …; X owns …; [If C,] [only] X must / must not / may / has power to … [if C] [only when C] [unless C]; X is S when C."
+  let only ← eat "only"
+  let subjectAt := (← get).pos
+  let asParty := (← matchPhrase ["party"]).filter (·.1.kind == "party")
+  let (party, label, subjectKey, named) ← match asParty with
+    | some (who, whoFillers) => pure (← nounValue who whoFillers, normal who.phrase, "", whoFillers.isEmpty)
     | none =>
+      modify fun st => { st with pos := subjectAt }
       let st ← get
       match thingAt st r st.pos with
       | some (f, n) =>
         modify fun st => { st with pos := st.pos + n }
-        pure (← fillerTerm f, String.intercalate " " (st.toks.extract st.pos (st.pos + n)).toList)
+        let term ← fillerTerm f
+        let key ← fillerKey f
+        pure (term, key, key, false)
       | none => oops m!"sentence form not recognized at “{shown}”. {form}"
+  let alone ← eat "alone"
+  let exclusive := only || alone
   let force ←
     if ← eatAll ["must", "not"] then pure ``Force.mustNot
     else if ← eatAll ["shall", "not"] then pure ``Force.mustNot
     else if ← eat "must" then pure ``Force.must
     else if ← eat "shall" then pure ``Force.must
-    else if ← eat "may" then pure ``Force.may
-    else if ← eatAll ["has", "power", "to"] then pure ``Force.empowered
-    else if ← eatAll ["has", "the", "power", "to"] then pure ``Force.empowered
-    else oops m!"expected “must”, “must not”, “may” or “has power to” after “{label}”, found “{← rest}”"
+    else match ← powerWords with
+      | some force => pure force
+      | none => oops m!"expected “must”, “must not”, “may” or “has power to” after “{label}”, found “{← rest}”"
+  if exclusive then
+    unless force == ``Force.may || force == ``Force.empowered do
+      oops m!"“only” and “alone” go with “may” or “has power to”"
+    unless named do oops m!"“only” and “alone” need a named party"
   let stops := ["if", "when", "while", "only", "unless", "and"]
   let rec explicitNames : Expr → List Name
     | .forallE n _ b info => (if info == .default then [n] else []) ++ explicitNames b
     | _ => []
-  let mut actions : Array Lean.Term := #[]
+  let mut actions : Array (Lean.Term × Array Lean.Term × String × Array String) := #[]
   let mut amount ← `(none)
-  let mut signature := ""
   repeat
     let verbStart ← rest
     let some (verb, verbFillers) ← matchPhrase ["act"] | oops m!"no declared act begins “{verbStart}”"
@@ -1152,14 +1359,14 @@ private partial def modalSentence : M Unit := do
     let act ← absolute r.src verb.name
     let objectStart := (← get).pos
     modify fun st => { st with clause := 0, role := "object" }
-    let mut action ← `($act $party)
-    for filler in verbFillers do action ← `($action $(← fillerTerm filler))
-    let mut supplied := 1 + verbFillers.size
-    let base := action
+    let mut args : Array Lean.Term := #[]
+    let mut places : Array String := #[subjectKey]
+    for filler in verbFillers do
+      args := args.push (← fillerTerm filler)
+      places := places.push (← fillerKey filler)
     if ← eatAll ["this", "clause"] then
       let some title := r.title | oops m!"“this clause” is used outside a clause"
-      action ← `($base $(Syntax.mkStrLit title))
-      supplied := supplied + 1
+      args := args.push ⟨(Syntax.mkStrLit title).raw⟩
     else if (← peek?).any (fun t => !stops.contains t.toLower) then
       let what ← plainTerm (← quantityExpr)
       unless ← eat "to" do oops m!"expected “{verb.phrase} <amount> to <name> (EIN nn-nnnnnnn)” or “{verb.phrase} this clause”"
@@ -1173,55 +1380,95 @@ private partial def modalSentence : M Unit := do
       unless validEin ein do oops m!"an EIN has the form nn-nnnnnnn"
       modify fun st => { st with pos := st.pos + 1 }
       expect ")"
-      action ← `($base $(Syntax.mkStrLit ein))
-      supplied := supplied + 1
+      args := args.push ⟨(Syntax.mkStrLit ein).raw⟩
       amount ← `(some $what)
-    if actions.isEmpty then
-      let st ← get
-      signature := s!"{normal label}|{String.intercalate " " (st.toks.extract objectStart st.pos |>.toList)}|{verb.phrase}"
+    let st ← get
+    let signature := s!"{label}|{String.intercalate " " (st.toks.extract objectStart st.pos |>.toList)}|{verb.phrase}"
     -- What the act still takes is not named in the text: the rule holds for each value of it.
     let some info := (← getEnv).find? ((← getCurrNamespace) ++ verb.name) | oops m!"unknown act"
-    for n in (explicitNames info.type).drop supplied do
+    for n in (explicitNames info.type).drop (1 + args.size) do
       let id := mkIdent (Name.mkSimple (n.eraseMacroScopes.toString))
-      action ← `($action $id)
+      args := args.push ⟨id.raw⟩
       unless (← get).vars.any (fun v => v.2.1.getId == id.getId) do
         let hole ← `(_)
         modify fun st => { st with vars := st.vars.push ("", id, hole) }
-    actions := actions.push action
+    actions := actions.push (act, args, signature, places)
     if ← eat "and" then
       let _ ← eat "to"
     else break
   let (conditions', required) ← trailing conditions
   let objects := if force == ``Force.mustNot then "coincide" else if force == ``Force.must then "differ" else "permitted"
   let doubt ← settle ((rulesRoot.str (homeOf r)).str s!"s{r.index}") objects
-  let guard ← allOf (conditions' ++ doubt.toArray)
-  let required ← match required, doubt with
-    | some only, some unknown => pure (some (← `(Legislation.Term.both $only $unknown)))
-    | other, _ => pure other
+  let grants := force == ``Force.may || force == ``Force.empowered
   let cite := Syntax.mkStrLit (r.number.getD (r.inArticle.getD ""))
   let mut suffix := ""
-  for action in actions do
+  for (act, args, signature, places) in actions do
     let name := (rulesRoot.str (homeOf r)).str s!"s{r.index}{suffix}"
     suffix := if suffix == "" then "b" else String.singleton (Char.ofNat (suffix.front.toNat + 1))
+    let mut action ← `($act $party)
+    for a in args do action ← `($action $a)
     match required with
     | some only =>
       unless conditions'.isEmpty do oops m!"“only when” states a limit: put other conditions in the sentence that grants the permission"
+      if exclusive then oops m!"“only” and “alone” belong in the sentence that grants the permission"
+      if (← get).grantDefs.any (·.signature == signature) then
+        oops m!"this limit was read after the permission it limits; state the limit without referring to that permission"
+      let only ← match doubt with
+        | some unknown => `(Legislation.Term.both $only $unknown)
+        | none => pure only
       let (value, type) ← ranging (← `(Legislation.Proviso.Limit.mk $cite $only $(mkIdent force) $action))
         (← `(Legislation.Proviso.Limit $q $acts))
       introduce r.src r.trace name value type
-      modify fun st => { st with limits := (r.src, signature) :: st.limits }
+      let ranged := (← get).vars.map fun (key, id, _) => (key, id.getId)
+      modify fun st => { st with limits := (r.src, signature) :: st.limits,
+                                 limitDefs := (signature, name, ranged) :: st.limitDefs }
     | none =>
+      -- A limit that another sentence states is part of what this one grants.
+      let mut all := conditions'
+      if grants then
+        for (limited, limit, ranged) in (← get).limitDefs.reverse do
+          if limited == signature then all := all.push (← applyLimit limit ranged)
+      let guard ← allOf (all ++ (← get).extra ++ doubt.toArray)
       let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $guard $(mkIdent force) $action .unspecified $amount))
         (← `(Legislation.Rule $q $acts))
       introduce r.src r.trace name value type
       unless force == ``Force.mustNot do modify fun st => { st with grants := signature :: st.grants }
+      if grants then
+        let things := (← get).vars.filter (·.1 != "")
+        let mut holds ← `(($guard : Legislation.Formula $q))
+        for (_, id, ty) in things.reverse do holds ← `(fun ($id : $ty) => $holds)
+        elabCommand (← `(set_option linter.unusedVariables false in
+          def $(mkIdentFrom r.src (name.str "granted")) := $holds))
+        modify fun st => { st with grantDefs :=
+          { signature, force, holds := name.str "granted", places, keys := things.map (·.1) } :: st.grantDefs }
+      if exclusive then
+        -- “Only X may …”: for everyone else the act is forbidden, or beyond their power.
+        let other := mkIdent `other
+        let mut theirs ← `($act $other)
+        for a in args do theirs ← `($theirs $a)
+        let apart ← `(Legislation.Term.literal (decide ($other ≠ $party)))
+        let barred := if force == ``Force.may then ``Force.mustNot else ``Force.unable
+        let rest ← allOf (conditions' ++ (← get).extra ++ #[apart] ++ doubt.toArray)
+        let before := (← get).vars
+        let hole ← `(_)
+        modify fun st => { st with vars := st.vars.push ("", other, hole) }
+        let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $rest $(mkIdent barred) $theirs .unspecified none))
+          (← `(Legislation.Rule $q $acts))
+        modify fun st => { st with vars := before }
+        introduce r.src r.trace (name.str "others") value type
 
+/-- Read one sentence. While it is being read it is busy; once read it is done. -/
 private partial def compileSentence (i : Nat) : M Unit := do
+  modify fun st => { st with busy := i :: st.busy }
+  readSentence i
+  modify fun st => { st with done := i :: st.done }
+
+private partial def readSentence (i : Nat) : M Unit := do
   let r := (← get).sentences[i]!
   let text := r.text.trimAscii.copy
   unless text.endsWith "." do throwErrorAt r.src "expected a final period"
   modify fun st => { st with toks := (tokenize text).pop, pos := 0, current := i, vars := #[],
-                             clause := 0, coincide := false, role := "", notes := #[], referred := [] }
+                             clause := 0, coincide := false, role := "", notes := #[], referred := [], extra := #[] }
   let mut scope : Option String := none
   if ← eatAll ["For", "purposes", "of", "this", "article", ","] then
     let some a := r.inArticle | oops m!"“this article” is used outside an article"
@@ -1279,39 +1526,112 @@ private def prescan (sentences : Array Recorded) (declaredSoFar : Array Entry) :
       let wider := if scope.isNone then " A second definition must be narrower: “For purposes of this article, …”." else ""
       logErrorAt r.src m!"“{phrase}” is already defined.{wider}"
       continue
-    out := out.push { kind := "defined", phrase, name := .anonymous, scope, sentence := some i }
+    let means := start + words.length + 2
+    let body := if toks[means + 1]? == some "," then means + 2 else means + 1
+    out := out.push { kind := "defined", phrase, name := .anonymous, scope, sentence := some i,
+                      role := (roleHead out toks body).isSome }
   return out
 
-/-- “X has the following powers: 1. To A. 2. To B.” Each item is read as “X has power to A.” -/
+/-- “(a) text;”, “(b) text; and”, “(c) text.”: the text, and the word that joins it to the next item. -/
+private def letteredItem (text : String) : Option (String × Option String) :=
+  if !text.startsWith "(" then none else
+  match (text.drop 1).toString.splitOn ") " with
+  | label :: first :: more =>
+    if label == "" || label.length > 4 || !label.all Char.isAlpha then none else
+    let body := ") ".intercalate (first :: more)
+    let cut := fun (n : Nat) => (body.take (body.length - n)).toString
+    if body.endsWith "; and" then some (cut 5, some "and")
+    else if body.endsWith "; or" then some (cut 4, some "or")
+    else if body.endsWith ";" || body.endsWith "." then some (cut 1, none)
+    else none
+  | _ => none
+
+/-- “1. To bind the company.” -/
+private def numberedItem (text : String) : Option (String × Option String) :=
+  let parts := text.splitOn ". To "
+  if parts.length > 1 && parts.head!.all Char.isDigit && parts.head! != "" then
+    some (". To ".intercalate parts.tail, none)
+  else none
+
+private def capitalized (text : String) : String :=
+  match text.toList with
+  | c :: cs => String.ofList (c.toUpper :: cs)
+  | [] => ""
+
+/-- A sentence that ends in a colon introduces a list, and the list is read back into sentences.
+
+* “X has the following powers: 1. To A. 2. To B.” Each item is read as “X has power to A.”
+* “Each of the following is a reserved matter: (a) retaining the manager; (b) ….” Each item takes
+  the place of “each of the following”, giving one sentence per item.
+* “X may act if: (a) C; (b) D; and (c) E.” The items are the conditions of one sentence, joined
+  by the “and” or “or” that closes the item before the last. -/
 private def readLists (sentences : Array Recorded) : CommandElabM (Array Recorded) := do
-  let stemLength := fun (text : String) =>
-    [" has the following powers:", " has the following powers."].findSome? fun tail =>
-      if text.endsWith tail then some (text.length - tail.length) else none
   let mut out := #[]
-  let mut lead : Option (String × Option String × Syntax × Nat) := none
-  for r in sentences do
+  let mut i := 0
+  while i < sentences.size do
+    let r := sentences[i]!
     let text := r.text.trimAscii.copy
-    let parts := text.splitOn ". To "
-    let item := if parts.length > 1 && parts.head!.all Char.isDigit && parts.head! != ""
-      then some (". To ".intercalate parts.tail) else none
-    if let some keep := stemLength text then
-      if let some (_, _, src, 0) := lead then logErrorAt src "no numbered items follow “the following powers”"
-      lead := some ((text.take keep).toString, r.title, r.src, 0)
-      out := out.push { r with skip := true }
-    else match lead, item with
-      | some (stem, title, src, n), some act =>
-        if title == r.title then
-          out := out.push { r with text := stem ++ " has power to " ++ act }
-          lead := some (stem, title, src, n + 1)
-        else
-          lead := none
-          out := out.push r
-      | _, _ =>
-        if let some (_, _, src, 0) := lead then logErrorAt src "no numbered items follow “the following powers”"
-        lead := none
-        out := out.push r
-  if let some (_, _, src, 0) := lead then logErrorAt src "no numbered items follow “the following powers”"
-  return out
+    let powers := text.endsWith " has the following powers:" || text.endsWith " has the following powers."
+    unless text.endsWith ":" || powers do
+      out := out.push r
+      i := i + 1
+      continue
+    let stem := (text.take (text.length - 1)).toString
+    let mut items : Array (Recorded × String × Option String) := #[]
+    let mut j := i + 1
+    while j < sentences.size do
+      let next := sentences[j]!
+      unless next.title == r.title && next.inArticle == r.inArticle do break
+      let line := next.text.trimAscii.copy
+      match (if powers then numberedItem line else letteredItem line) with
+      | some (body, joiner) => items := items.push (next, body, joiner)
+      | none => break
+      j := j + 1
+    out := out.push { r with skip := true }
+    i := j
+    if items.isEmpty then
+      logErrorAt r.src (if powers then "no numbered items follow “the following powers”" else "no lettered items follow the colon: “(a) …;”")
+      continue
+    if powers then
+      let holder := (stem.take (stem.length - " has the following powers".length)).toString
+      for (item, body, _) in items do
+        out := out.push { item with text := holder ++ " has power to " ++ body }
+      continue
+    let around := match stem.splitOn "each of the following" with
+      | [before, after] => some (before, after)
+      | _ => match stem.splitOn "Each of the following" with
+        | ["", after] => some ("", after)
+        | _ => none
+    if let some (before, after) := around then
+      for (item, body, _) in items do
+        out := out.push { item with text := (if before == "" then capitalized body else before ++ body) ++ after ++ "." }
+      continue
+    if ["if", "when", "while", "unless"].any (fun w => stem.endsWith (" " ++ w)) then
+      let bodies := items.map (·.2.1)
+      let joined ← if items.size == 1 then pure bodies[0]! else do
+        let some joiner := items[items.size - 2]!.2.2
+          | logErrorAt items[items.size - 2]!.1.src "the item before the last must end “; and” or “; or”"
+            continue
+        let front := bodies.extract 0 (bodies.size - 1)
+        pure (if items.size == 2 then s!"{front[0]!} {joiner} {bodies[1]!}"
+              else ", ".intercalate front.toList ++ s!", {joiner} {bodies[bodies.size - 1]!}")
+      out := out.push { r with text := stem ++ " " ++ joined ++ ".", skip := false }
+      for (item, _, _) in items do out := out.push { item with skip := true }
+      continue
+    logErrorAt r.src "a colon introduces a list: “… has the following powers:”, “each of the following …:”, or conditions after “if:”, “when:”, “while:” or “unless:”"
+  -- Sentences are numbered as they are read: a list of conditions is one sentence, and the line
+  -- that introduces a list of items is none.
+  let mut counts : List (String × Nat) := []
+  let mut numbered := #[]
+  for r in out do
+    if r.skip then
+      numbered := numbered.push r
+      continue
+    let home := homeOf r
+    let n := ((counts.find? (·.1 == home)).map (·.2)).getD 0 + 1
+    counts := (home, n) :: counts.filter (·.1 != home)
+    numbered := numbered.push { r with index := n }
+  return numbered
 
 /-! ## Commands -/
 
@@ -1359,15 +1679,18 @@ scoped elab "status " phraseStx:str : command => do
   marker phraseStx ((vocab.str "bare").str phrase)
 
 /-- `category "company" := Principal` names a kind of thing that a sentence can range over:
-“each company … that company”. `category "motion" of company := Motion` is a kind that belongs to another. -/
-scoped syntax (name := categoryDecl) "category " str (&"of" ident)? " := " term : command
+“each company … that company”. `category "motion" of company := Motion` is a kind that belongs to another.
+`category "migration" kind of change := Migration` is a narrower kind: it needs `KindOf Migration Change`. -/
+scoped syntax (name := categoryDecl) "category " str (&"kind")? (&"of" ident)? " := " term : command
 @[command_elab categoryDecl] def elabCategoryDecl : CommandElab := fun stx => do
   let phraseStx : StrLit := ⟨stx[1]⟩
   let phrase := phraseOf phraseStx.getString
   noDuplicate phraseStx phrase
-  unless stx[2].isNone do
-    marker phraseStx (((vocab.str "per").str (normal stx[2][1].getId.toString)).str phrase)
-  let value : Lean.Term := ⟨stx[4]⟩
+  let narrower := !stx[2].isNone
+  if narrower && stx[3].isNone then throwErrorAt phraseStx "say what it is a kind of: `category \"migration\" kind of change := …`"
+  unless stx[3].isNone do
+    marker phraseStx (((vocab.str (if narrower then "narrows" else "per")).str (normal stx[3][1].getId.toString)).str phrase)
+  let value : Lean.Term := ⟨stx[5]⟩
   if proviso.trace.get (← getOptions) then logInfoAt phraseStx m!"{(vocab.str "category").str phrase} := {value}"
   elabCommand (← `(abbrev $(mkIdentFrom phraseStx ((vocab.str "category").str phrase)) := $value))
 
@@ -1500,19 +1823,26 @@ def compileDocument : CommandElabM Unit := do
   let entries ← prescan sentences (← declaredEntries)
   let run : M Unit := do
     for i in [0:sentences.size] do
+      if sentences[i]!.skip then continue
       let text := sentences[i]!.text.trimAscii.copy
       modify fun st => { st with toks := (tokenize text).pop, pos := 0, current := i, vars := #[] }
       if let some (found, _) ← matchPhrase ["status"] then
         if found.kind == "status" && ((← eat "when") || (← eat "if") || (← atEnd)) then
           modify fun st => { st with statusHomes := (found.phrase, i) :: st.statusHomes }
-    for i in [0:sentences.size] do
+    -- Limits are read first, so that each permission is compiled with the limits on it.
+    let isLimit := fun (i : Nat) =>
+      let toks := (tokenize sentences[i]!.text).toList.map String.toLower
+      (toks.zip (toks.drop 1)).any fun (a, b) => a == "only" && (b == "when" || b == "while")
+    let all := List.range sentences.size
+    for i in all.filter isLimit ++ all.filter (fun i => !isLimit i) do
       let st ← get
-      if (st.compiled.any (·.1 == i)) || st.failed.contains i || sentences[i]!.skip then continue
+      if st.done.contains i || (st.compiled.any (·.1 == i)) || st.failed.contains i || sentences[i]!.skip then continue
       try
         compileSentence i
       catch e =>
         logException e
         modify fun st => { st with failed := i :: st.failed }
+      modify fun st => { st with busy := [] }
     let st ← get
     for (src, label) in st.unsettled do
       logWarningAt src m!"unsettled: {label}. The rule cannot establish anything until the text says which: write “every …”."
