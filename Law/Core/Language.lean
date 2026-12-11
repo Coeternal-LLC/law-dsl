@@ -121,6 +121,11 @@ inductive Term (Q : Type) [s : Signature Q] : Ty → Type where
   | atRecordTime {t} (body : Term Q t) : Term Q t
   | asOf {t} (instant : Term Q (.quantity .minutes)) (body : Term Q t) : Term Q t
   | atTime {t} (when_ : Moment) (body : Term Q t) : Term Q t
+  /- [new Proviso] Evidence chosen by a value read elsewhere: the question `family i`,
+     where `i` is the value of `index` in the same view. Every member of the family
+     has the same sort and the same issuer. -/
+  | readAt {t} (index : Term Q (.quantity .minutes)) (family : Nat → Q) (issuer : s.Authority)
+      (sorted : ∀ i, s.sort (family i) = t) (issued : ∀ i, s.authority (family i) = issuer) : Term Q t
 
 abbrev Formula (Q : Type) [Signature Q] := Term Q .truth
 namespace Term
@@ -194,6 +199,9 @@ def eval (book : RecordBook Q O) (v : View O) : {t : Ty} → Term Q t → Option
   | _, .atRecordTime p => eval book {v with valid := v.known} p
   | _, .asOf instant p => do eval book {v with valid := ⟨← eval book v instant⟩} p
   | _, .atTime time p => eval book {v with valid := time} p
+  | _, .readAt index family _ sorted _ => do
+    let i ← eval book v index
+    (book.visible v (family i)).map (fun r => cast (congrArg Ty.Value (sorted i)) r.value)
 
 /- § 8005(b) “all of the following”; § 8009(e)(1) “any of the following”.
 Finite quantifiers take the statutory domain as their input. -/
@@ -247,6 +255,8 @@ def walk {Context : Type} (leaf : Context → Q → String)
     | .atRecordTime a => line "valid as of record time" ++ walk leaf atDate atValue knownView (knownView ctx) (depth+1) a
     | .asOf instant a => line "as of" ++ walk leaf atDate atValue knownView ctx (depth+1) instant ++ walk leaf atDate atValue knownView (atValue ctx instant) (depth+1) a
     | .atTime m a => line s!"at minute {m.minute}" ++ walk leaf atDate atValue knownView (atDate ctx m) (depth+1) a
+    | .readAt index _ issuer _ _ => line ("evidence chosen by the value below [" ++ s.attribution issuer ++ "]") ++
+        walk leaf atDate atValue knownView ctx (depth+1) index
 
 def meaning {t} (e : Term Q t) := String.intercalate "\n" (e.walk (fun (_ : Unit) _ => "") (fun c _ => c) (fun c _ => c) id () 0)
 /- § 81-103(b) “from all the facts known to the person at the time in question”.

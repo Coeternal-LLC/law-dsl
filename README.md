@@ -53,6 +53,8 @@ These examples use the Delaware vocabulary after `import Law`, in its namespace 
 
 ## Draft in controlled legal English
 
+> **[old Proviso]** This section describes the first drafting surface, `Law.Modules.LegalEnglish`. A second surface is drafted in `Law/Modules/Proviso.lean`: sentences are written once, defined terms are shared by the whole document, and `"original" read as "substitute"` keeps text that does not parse.
+
 Import `Law.Modules.LegalEnglish` to write operative sentences verbatim. A `phrasebook` declares the typed readings available to a clause. Its parameters carry the identified subjects of the provision. The same parameters reach its evidence questions and its consequence. Each primitive reading is a drafting choice that needs review.
 
 | Construction | Lean meaning |
