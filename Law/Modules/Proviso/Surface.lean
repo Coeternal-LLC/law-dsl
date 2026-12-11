@@ -230,7 +230,7 @@ structure Entry where
 
 /-- What stands in a slot `_` of a declared phrase. -/
 inductive Filler where
-  | intro (category : Entry)
+  | intro (category : Entry) (word : String)
   | ref (category : Entry) (word : String)
   | noun (e : Entry)
   | pronoun
@@ -258,6 +258,17 @@ structure Compile where
   fresh : Nat := 0
   /-- The things this sentence ranges over, in the order the text introduces them. -/
   vars : Array (String × Ident × Lean.Term) := #[]
+  /-- Where the sentence is being read: the clause, whether “some” and “every” coincide there,
+  and the part of the main clause, if it is the main clause. -/
+  clause : Nat := 0
+  coincide : Bool := false
+  role : String := ""
+  /-- For each thing introduced: its name, its clause, the word that introduced it, and its position. -/
+  notes : Array (String × Nat × String × String) := #[]
+  /-- Things referred to from a clause other than the one that introduced them. -/
+  referred : List String := []
+  /-- Things whose reading no sentence settled. -/
+  unsettled : Array (Syntax × String) := #[]
   /-- Which sentence says when each declared status holds. -/
   statusHomes : List (String × Nat) := []
   grants : List String := []
@@ -509,7 +520,7 @@ private def thingAt (st : Compile) (r : Recorded) (pos : Nat) : Option (Filler �
           | some (_, n, was) => rank > was || (rank == was && tail.length > n)
         if better then found := some (e, tail.length, rank)
   match found with
-  | some (e, n, _) => return some (if isIntro then Filler.intro e else Filler.ref e t, n + skip)
+  | some (e, n, _) => return some (if isIntro then Filler.intro e t else Filler.ref e t, n + skip)
   | none => return none
 
 /-- The longest phrase of one of these kinds that begins exactly at `start`.
@@ -589,10 +600,13 @@ private partial def ensureCompiled (j : Nat) : M Entry := do
   catch e =>
     logException e
     modify fun st => { st with toks := saved.toks, pos := saved.pos, current := saved.current, vars := saved.vars,
+                               clause := saved.clause, coincide := saved.coincide, role := saved.role,
+                               notes := saved.notes, referred := saved.referred,
                                busy := saved.busy, failed := j :: st.failed }
     oops m!"this sentence uses a term whose definition did not compile"
   modify fun st => { st with toks := saved.toks, pos := saved.pos, current := saved.current, busy := saved.busy,
-                             vars := saved.vars }
+                             vars := saved.vars, clause := saved.clause, coincide := saved.coincide, role := saved.role,
+                             notes := saved.notes, referred := saved.referred }
   match (← get).compiled.find? (·.1 == j) with
   | some (_, e) => return e
   | none => oops m!"the sentence at {placeOf saved.sentences[j]!} does not define a term"
@@ -629,6 +643,13 @@ private partial def partyTerm (e : Entry) (shown : String) : M Lean.Term := do
     i := i + 1
   `(proviso_pick% $(Syntax.mkStrLit shown) [$options,*])
 
+/-- A thing is mentioned again. If that happens outside the clause that introduced it, the thing
+cannot be “some …” confined to that clause. -/
+private partial def mention (key : String) : M Unit := do
+  let st ← get
+  if st.notes.any (fun n => n.1 == key && n.2.1 != st.clause) then
+    modify fun st => { st with referred := key :: st.referred }
+
 /-- What a slot holds, as a term. “each company” introduces a thing; “that company” refers back to it. -/
 private partial def fillerTerm (f : Filler) : M Lean.Term := do
   let r ← here
@@ -636,14 +657,14 @@ private partial def fillerTerm (f : Filler) : M Lean.Term := do
   | .noun e => if e.kind == "party" then partyTerm e e.phrase else absolute r.src e.name
   | .pronoun =>
     match ((← get).vars.filter (·.1 != "")).toList with
-    | [(_, id, _)] => return id
+    | [(key, id, _)] => mention key; return id
     | [] => oops m!"“it” refers to nothing: introduce the thing first, as in “each company”"
     | _ => oops m!"“it” could refer to more than one thing here: name the one meant"
   | .ref k word =>
     match (← get).vars.find? (·.1 == normal k.phrase) with
-    | some (_, id, _) => return id
+    | some (key, id, _) => mention key; return id
     | none => oops m!"“{word} {k.phrase}” has not been introduced: write “each {k.phrase}” or “any {k.phrase}” where it first appears"
-  | .intro k =>
+  | .intro k word =>
     let key := normal k.phrase
     if (← get).vars.any (·.1 == key) then
       oops m!"“{k.phrase}” is already introduced in this sentence: write “that {k.phrase}”"
@@ -657,10 +678,13 @@ private partial def fillerTerm (f : Filler) : M Lean.Term := do
           -- “any motion” with no company named ranges over every company's motions.
           let some home := (← get).entries.find? (fun e => e.kind == "category" && normal e.phrase == owner)
             | oops m!"“{k.phrase}” belongs to a {owner}, and no category “{owner}” is declared"
-          let id ← fillerTerm (.intro home)
+          let id ← fillerTerm (.intro home "any")
           `($base $id)
     let id := mkIdent (Name.mkSimple (key.replace " " "_"))
-    modify fun st => { st with vars := st.vars.push (key, id, type) }
+    modify fun st =>
+      let position := if ["each", "every"].contains word.toLower then "stated"
+        else if st.role != "" then st.role else if st.coincide then "coincide" else "differ"
+      { st with vars := st.vars.push (key, id, type), notes := st.notes.push (key, st.clause, word, position) }
     return id
 
 /-- A party named by a phrase, applied to whatever fills the phrase's slots. -/
@@ -669,6 +693,12 @@ private partial def nounValue (e : Entry) (fillers : Array Filler) : M Lean.Term
   let mut value ← absolute (← here).src (e.name.str "r1")
   for f in fillers do value ← `($value $(← fillerTerm f))
   return value
+
+/-- A denial turns a position where the readings coincide into one where they differ, and back. -/
+private partial def flipFrom (start : Nat) : M Unit :=
+  modify fun st => { st with notes := st.notes.mapIdx fun i n =>
+    if i < start then n else
+      (n.1, n.2.1, n.2.2.1, if n.2.2.2 == "coincide" then "differ" else if n.2.2.2 == "differ" then "coincide" else n.2.2.2) }
 
 private partial def assetList : M (Array (Entry × Lean.Term)) := do
   let r ← here
@@ -691,6 +721,7 @@ private partial def atom : M Val := do
   let r ← here
   let q ← evidenceType r.src
   let mut negated := false
+  let before := (← get).notes.size
   let mut val : Val ← do
     match ← peek? with
     | none => oops m!"expected a quantity at the end of the sentence"
@@ -744,6 +775,7 @@ private partial def atom : M Val := do
         if e.kind == "figure" then pure { per := e.per, direct := some applied, build := fun index => `($applied $index) }
         else pure { build := fun _ => pure applied }
   if negated then
+    flipFrom before
     let inner := val
     val := { per := inner.per, build := fun index => do `(Legislation.Term.neg $(← inner.build index)) }
   let marked ← if ← eatAll ["reported", "by"] then pure true else eatAll ["as", "determined", "by"]
@@ -815,7 +847,9 @@ private partial def quantityExpr : M Val := do
 
 private partial def conditionAtom : M Val := do
   if ← eatAll ["it", "is", "false", "that"] then
+    let before := (← get).notes.size
     let inner ← conditionAtom
+    flipFrom before
     return { per := inner.per, build := fun index => do `(Legislation.Term.neg $(← inner.build index)) }
   let saved := (← get).pos
   if let some who ← matchNoun ["party"] then
@@ -979,11 +1013,14 @@ private partial def trailing (conditions : Array Lean.Term) : M (Array Lean.Term
   let mut required : Option Lean.Term := none
   repeat
     if (← eat "if") || (← eat "when") || (← eat "while") then
+      modify fun st => { st with clause := st.clause + 10, coincide := true, role := "" }
       conditions := conditions.push (← plainTerm (← condition true))
     else if (← eatAll ["only", "when"]) || (← eatAll ["only", "while"]) then
+      modify fun st => { st with clause := st.clause + 10, coincide := false, role := "" }
       required := some (← plainTerm (← condition true))
     else if ← eat "unless" then
       let _ ← eat ","
+      modify fun st => { st with clause := st.clause + 10, coincide := false, role := "" }
       conditions := conditions.push (← `(Legislation.Term.neg $(← plainTerm (← condition true))))
     else break
   unless ← atEnd do oops m!"the sentence continues past what was understood: “{← rest}”"
@@ -997,18 +1034,51 @@ private partial def allOf (conditions : Array Lean.Term) : M Lean.Term := do
     for c in conditions.extract 1 conditions.size do guard ← `(Legislation.Term.both $guard $c)
   return guard
 
+/-- Which reading each “a”, “an” or “any” in the sentence has. A thing mentioned again in another
+clause is every such thing. Otherwise the position decides: where “some” and “every” make the same
+statement there is nothing to choose; where they differ and nothing settles it, the rule is left
+unable to establish anything. Returns the unknown to add to the rule, if any. -/
+private partial def settle (name : Name) (objects : String) : M (Option Lean.Term) := do
+  let r ← here
+  let st ← get
+  let q ← evidenceType r.src
+  let mut lines : Array String := #[]
+  let mut open_ : Array String := #[]
+  for (key, _, word, position) in st.notes do
+    let position := if position == "object" then objects else position
+    let reading :=
+      if position == "stated" then "every, as written"
+      else if st.referred.contains key then "every: mentioned again in another clause"
+      else if position == "coincide" then "some or every: the same statement here"
+      else if position == "subject" then "every, by convention: the subject of a rule"
+      else if position == "permitted" then "every, by convention: what a permission covers"
+      else "unsettled"
+    lines := lines.push s!"{key}: {reading}"
+    if reading == "unsettled" then open_ := open_.push s!"“{word.toLower} {key}”: some {key}, or every {key}"
+  if r.trace && !lines.isEmpty then
+    logInfoAt r.src m!"readings {name} := {"; ".intercalate lines.toList}"
+  if open_.isEmpty then return none
+  let label := "; ".intercalate open_.toList
+  modify fun st => { st with unsettled := st.unsettled.push (r.src, label) }
+  return some (← `((Legislation.Term.gap "unsettled" $(Syntax.mkStrLit label) : Legislation.Formula $q)))
+
 /-- “[Once C,] X is S [when C].” The status holds when the conditions do. -/
 private partial def statusTail (status : Entry) (fillers : Array Filler) (leading : Array Lean.Term) : M Unit := do
   let r ← here
   let q ← evidenceType r.src
   let acts ← typeAlias r.src "Action"
   let mut holder ← absolute r.src status.name
-  for f in fillers do holder ← `($holder $(← fillerTerm f))
-  let general := leading.isEmpty && fillers.all (fun f => match f with | .intro _ => true | _ => false)
+  let leads := (tokenize status.phrase)[0]? == some "_"
+  for h : i in [0:fillers.size] do
+    modify fun st => { st with clause := 0, role := if i == 0 && leads then "subject" else "object" }
+    holder ← `($holder $(← fillerTerm fillers[i]))
+  let general := leading.isEmpty && fillers.all (fun f => match f with | .intro _ _ => true | _ => false)
   let subjects := (← get).vars.size
   let (conditions, required) ← trailing leading
   if required.isSome then oops m!"“only when” limits a permission, not a status"
-  let guard ← allOf conditions
+  let ruleName := (rulesRoot.str (homeOf r)).str s!"s{r.index}"
+  let doubt ← settle ruleName "differ"
+  let guard ← allOf (conditions ++ doubt.toArray)
   let cite := Syntax.mkStrLit (r.number.getD (r.inArticle.getD ""))
   let (value, type) ← ranging (← `(Legislation.Rule.mk $cite $guard Legislation.Force.countsAs $holder .unspecified none))
     (← `(Legislation.Rule $q $acts))
@@ -1028,14 +1098,17 @@ private partial def modalSentence : M Unit := do
   let acts ← typeAlias r.src "Action"
   let mut conditions : Array Lean.Term := #[]
   if (← eat "If") || (← eat "Once") || (← eat "When") then
+    modify fun st => { st with clause := 1, coincide := true, role := "" }
     conditions := conditions.push (← plainTerm (← condition))
     expect ","
+  modify fun st => { st with clause := 0, coincide := false, role := "" }
   let saved ← get
   if let some (status, fillers) ← matchPhrase ["status"] then
     if status.kind == "status" then
       statusTail status fillers conditions
       return
-  modify fun st => { st with pos := saved.pos, vars := saved.vars }
+  modify fun st => { st with pos := saved.pos, vars := saved.vars, notes := saved.notes, referred := saved.referred,
+                             clause := 0, coincide := false, role := "subject" }
   let shown ← rest
   let form := "Supported: “X” means …; X owns …; [If C,] X must / must not / may / has power to … [if C] [only when C] [unless C]; X is S when C."
   let (party, label) ← match ← matchPhrase ["party"] with
@@ -1071,6 +1144,7 @@ private partial def modalSentence : M Unit := do
     unless verb.kind == "act" do oops m!"no declared act begins “{verbStart}”"
     let act ← absolute r.src verb.name
     let objectStart := (← get).pos
+    modify fun st => { st with clause := 0, role := "object" }
     let mut action ← `($act $party)
     for filler in verbFillers do action ← `($action $(← fillerTerm filler))
     let mut supplied := 1 + verbFillers.size
@@ -1111,7 +1185,12 @@ private partial def modalSentence : M Unit := do
       let _ ← eat "to"
     else break
   let (conditions', required) ← trailing conditions
-  let guard ← allOf conditions'
+  let objects := if force == ``Force.mustNot then "coincide" else if force == ``Force.must then "differ" else "permitted"
+  let doubt ← settle ((rulesRoot.str (homeOf r)).str s!"s{r.index}") objects
+  let guard ← allOf (conditions' ++ doubt.toArray)
+  let required ← match required, doubt with
+    | some only, some unknown => pure (some (← `(Legislation.Term.both $only $unknown)))
+    | other, _ => pure other
   let cite := Syntax.mkStrLit (r.number.getD (r.inArticle.getD ""))
   let mut suffix := ""
   for action in actions do
@@ -1134,7 +1213,8 @@ private partial def compileSentence (i : Nat) : M Unit := do
   let r := (← get).sentences[i]!
   let text := r.text.trimAscii.copy
   unless text.endsWith "." do throwErrorAt r.src "expected a final period"
-  modify fun st => { st with toks := (tokenize text).pop, pos := 0, current := i, vars := #[] }
+  modify fun st => { st with toks := (tokenize text).pop, pos := 0, current := i, vars := #[],
+                             clause := 0, coincide := false, role := "", notes := #[], referred := [] }
   let mut scope : Option String := none
   if ← eatAll ["For", "purposes", "of", "this", "article", ","] then
     let some a := r.inArticle | oops m!"“this article” is used outside an article"
@@ -1421,6 +1501,8 @@ def compileDocument : CommandElabM Unit := do
         logException e
         modify fun st => { st with failed := i :: st.failed }
     let st ← get
+    for (src, label) in st.unsettled do
+      logWarningAt src m!"unsettled: {label}. The rule cannot establish anything until the text says which: write “every …”."
     for (src, signature) in st.limits do
       unless st.grants.contains signature do
         logErrorAt src "this limits a permission that no sentence grants"
