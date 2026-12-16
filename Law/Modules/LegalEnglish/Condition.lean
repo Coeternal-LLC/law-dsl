@@ -1,5 +1,7 @@
 import Std
 
+-- [old Proviso] Condition grammar of the first Proviso surface (Law.Modules.LegalEnglish).
+
 /-! The Boolean grammar consumes the entire condition. Domain predicates remain
 typed vocabulary entries in the elaborator. Offsets count Unicode scalar values
 and are half-open, relative to the beginning of the supplied condition. -/

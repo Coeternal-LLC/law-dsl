@@ -339,6 +339,7 @@ open Legislation Example
   sunsetInvariant == .missingEvidence [.implemented, .early]
 end Delaware.Checks
 
+-- [old Proviso] Checks of the first Proviso surface.
 namespace LegalEnglishChecks
 open Legislation Delaware
 private def first (_ : Unit) : Formula Question := .literal true
@@ -357,6 +358,7 @@ example : (legal_definition "1" "Either means first or second." at ()).meaning =
 #check_failure (legal_definition "1" "“Both” means first means second." at ())
 end LegalEnglishChecks
 
+-- [old Proviso] Checks of the first Proviso surface.
 namespace LegalEnglishChecks
 open Legislation Delaware
 
@@ -385,6 +387,7 @@ example : (eligibility.restrict payment rfl rfl).condition = .both (.literal tru
 #check_failure (legal_limit "5.3" "The trustee may pay the fee when the trustee holds office." using Payments(25) : LegalEnglish.Limit Question (String × Nat))
 end LegalEnglishChecks
 
+-- [old Proviso] Checks of the first Proviso surface.
 namespace LegalEnglishChecks
 open Legislation Delaware
 
@@ -408,6 +411,7 @@ example : toSupplier.consequence = ("Ada", 12, 25) := rfl
 #check_failure (legal_rule "5.3" "The trustee may pay the stranger." composing Parties with Transactions("Ada", 25) : Rule Question (String × Nat × Nat))
 end LegalEnglishChecks
 
+-- [old Proviso] Checks of the first Proviso surface.
 namespace LegalEnglishChecks
 open Legislation Delaware
 
@@ -427,6 +431,7 @@ example : (legal_condition "first, second, or first" at ()) =
 
 end LegalEnglishChecks
 
+-- [old Proviso] Checks of the first Proviso surface.
 namespace LegalEnglishChecks
 open Legislation Delaware LegalEnglish
 

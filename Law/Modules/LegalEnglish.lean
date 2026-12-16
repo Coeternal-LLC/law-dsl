@@ -2,6 +2,7 @@ import Lean
 import Law.Modules.LegalEnglish.Condition
 import Law.Core.Language
 
+-- [old Proviso] This module is the first Proviso surface. The second is Law.Modules.Proviso.
 /-! A small drafting grammar. A rule consists of a subject, a modal, a verb
 phrase and an optional condition. The vocabulary supplies typed atomic phrases.
 Logical connectives and modals belong to the grammar, never to the vocabulary.

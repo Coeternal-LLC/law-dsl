@@ -1,6 +1,8 @@
 import Lean.Data.Json
 import Law.Modules.LegalEnglish.Condition
 
+-- [old Proviso] Command-line reader for the first Proviso surface.
+
 open Lean Legislation.LegalEnglish.Conditions
 
 private def spanJson (s : Span) : Json :=
